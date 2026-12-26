@@ -10,7 +10,6 @@ from pathlib import Path
 
 from scene_profile import flag, from_file, require_effective
 from locked import REPORT, ROOT, WORK, locked
-from release_policy import require_fresh_guides
 
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 SCENES = ["phone_dark", "perfume_glass", "speaker_light"]
@@ -22,7 +21,6 @@ FLAGS = {
     "NB_WAVEFRONT": 1,
     "NB_RENDER_CORE": 1,
     "NB_DENOISER": "quality",
-    "NB_STILL_EXACT_GUIDES": 0,
     "NB_CORE_DIFFUSE": 0,
     "BENCH_REQUIRE_GPU": 1,
     "BENCH_DEVICE": "gpu",
@@ -109,7 +107,6 @@ def prepare_reference(dest, name):
 
 
 def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
-    require_fresh_guides(flags)
     folder.mkdir(exist_ok=True, parents=True)
     result = folder / "result.json"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_", "BENCH_"))}

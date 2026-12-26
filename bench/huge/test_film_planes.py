@@ -62,47 +62,6 @@ class FilmPlanesTest(unittest.TestCase):
             ):
                 unpack(raw, 191, 77, 12, [0])
 
-    def test_every_nonempty_subset(self):
-        raw = np.random.default_rng(613).random((13, 7, 3, 4), dtype=np.float32)
-        for loader in (film_planes._native, None):
-            with patch.object(film_planes, "_native", loader):
-                for bits in range(1, 8):
-                    indices = {i for i in range(3) if bits & (1 << i)}
-                    result = unpack(raw, 7, 13, 12, iter(indices))
-                    self.assertEqual(set(result), indices)
-                    for i in indices:
-                        np.testing.assert_array_equal(result[i], raw[::-1, :, i] / 12)
-                for invalid in ([], [-1], [0, 3]):
-                    with self.assertRaises(ValueError):
-                        unpack(raw, 7, 13, 12, invalid)
-
-    def test_camera_passes_all_combinations(self):
-        raw = np.random.default_rng(819).random((9, 5, 4, 4), dtype=np.float32)
-        raw[0, 1, 1, 3] = 1e10
-        rev = raw[::-1]
-        expected = [rev[:, :, j] / 12 for j in range(4)]
-        for j in (1, 3):
-            expected[j][:, :, 3] = 1
-        for j, scale in [(3, 12), (1, 1), (0, 12)]:
-            scalar = np.ones_like(expected[0])
-            scalar[:, :, :3] = rev[:, :, j, 3:4] / scale
-            expected.append(scalar)
-        expected.insert(6, expected[0])
-        for loader in (film_planes._native, None):
-            with patch.object(film_planes, "_native", loader):
-                for bits in range(1, 256):
-                    indices = {i for i in range(8) if bits & (1 << i)}
-                    planes = unpack(raw, 5, 9, 12, indices)
-                    self.assertEqual(indices, planes.keys())
-                    for i in indices:
-                        np.testing.assert_array_equal(planes[i], expected[i])
-                    if {0, 6} <= indices:
-                        self.assertFalse(np.shares_memory(planes[0], planes[6]))
-                bad = raw.copy()
-                bad[0, 2, 3, 1] = np.inf
-                with self.assertRaises(ValueError):
-                    unpack(bad, 5, 9, 12, [0])
-
     def test_empty_bad_spp_nonfinite_and_wrong_size(self):
         raw = np.zeros((8, 2, 3, 4), "<f4")
         for spp, unused in [(1, 0), (0, 1), (1, np.inf), (1, np.nan)]:

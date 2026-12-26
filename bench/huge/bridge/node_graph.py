@@ -9,8 +9,6 @@ import shutil
 
 import numpy as np
 
-from hosek import sky_rows
-
 
 class Unsupported(ValueError):
     pass
@@ -157,8 +155,6 @@ class Compiler:
     def __init__(self, out, images):
         self.out, self.images = out, images
         self.ops, self.leaves = [], []
-        # Automatic displacement uses a tenth of a ray differential.
-        self.bump_width = 0.1
         self.emitted = {}
         self.seen, self.const = {}, {}
         self.channels = []
@@ -184,8 +180,6 @@ class Compiler:
                 v = (a + b, a - b, a * b, a / b if b else 0.0)[mode & 127]
             if np.isfinite(v):
                 return self.literal(float(np.clip(v, 0, 1) if mode & 128 else v))
-        if self.instanced and not rows and (op == "bump" or (op == "coord" and mode >= 32)):
-            rows = [(self.bump_width, 0., 0., 0.)]
         key = (op, mode, tuple(args), tuple(map(tuple, rows)))
         if key in self.emitted:
             return self.emitted[key]
@@ -205,7 +199,7 @@ class Compiler:
         if not socket.is_linked:
             return self.literal(socket.default_value)
         out = socket.links[0].from_socket
-        key = (out.as_pointer(), shift, self.bump_width if shift else None, tuple(x.as_pointer() for x in self.groups))
+        key = (out.as_pointer(), shift, tuple(x.as_pointer() for x in self.groups))
         if key not in self.seen:
             self.seen[key] = self.output(out, shift)
         i = self.seen[key]
@@ -216,25 +210,7 @@ class Compiler:
     def coord(self, name, shift=0):
         self.needs.add(name)
         names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal"
-        code = enum(name, names)
-        if not isinstance(shift, tuple):
-            return self.emit("coord", mode=code + 32 * shift)
-        # A differential taken within another bump is centred on the
-        # outer sample. In the tangent plane the supported position, UV
-        # and generated coordinates are affine. Form the translated
-        # coordinate *before* evaluating textures and other nonlinear nodes.
-        dx, dy = shift
-        if code > 3 or not (dx or dy):
-            return self.emit("coord", mode=code)
-        if dx:
-            x = self.emit("coord", mode=code + 32, rows=[(dx, 0., 0., 0.)])
-        if dy:
-            y = self.emit("coord", mode=code + 64, rows=[(dy, 0., 0., 0.)])
-        if dx and dy:
-            center = self.emit("coord", mode=code)
-            delta = self.emit("vector", [y, center, self.zero, self.zero], 1)
-            return self.emit("vector", [x, delta, self.zero, self.zero], 0)
-        return x if dx else y
+        return self.emit("coord", mode=enum(name, names) + 32 * shift)
 
     def channel(self, kind, name, mode):
         pair = (kind, name)
@@ -386,11 +362,9 @@ class Compiler:
         if t == "WIREFRAME":
             return self.emit("wire", [get(0)], int(n.use_pixel_size))
         if t in ("AMBIENT_OCCLUSION", "BEVEL"):
-            require(self.instanced or not any(op[0] == "occlusion" for op in self.ops), "multiple geometric queries")
+            require(not any(op[0] == "occlusion" for op in self.ops), "multiple geometric queries")
             bevel = t == "BEVEL"
             mode = 2 if bevel else int(out.name == "AO") + 4 * int(n.inside) + 8 * int(n.only_local)
-            if self.instanced and not bevel:
-                mode |= (max(1, min(n.samples, 128)) - 1) << 4
             return self.emit(
                 "occlusion",
                 [
@@ -572,21 +546,9 @@ class Compiler:
                 self.needs.add("MikkTSpace")
             return self.emit("normal", [get("Color"), get("Strength")], enum(n.space, "TANGENT WORLD OBJECT"))
         if t == "BUMP":
-            require(self.instanced or not shift, "nested bump")
-            width = n.inputs.get("Filter Width") if self.instanced else None
-            previous = self.bump_width
-            if shift:
-                dx, dy = shift if isinstance(shift, tuple) else ((previous, 0.) if shift == 1 else (0., previous))
-                shift = (dx, dy)
-            try:
-                if width is not None:
-                    require(not width.is_linked, "linked bump filter width")
-                    self.bump_width = float(width.default_value)
-                offsets = [(dx, dy), (dx + self.bump_width, dy), (dx, dy + self.bump_width)] if shift else range(3)
-                a = [self.input(n.inputs["Height"], axis) for axis in offsets]
-                return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
-            finally:
-                self.bump_width = previous
+            require(not shift, "nested bump")
+            a = [self.input(n.inputs["Height"], axis) for axis in range(3)]
+            return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
         if self.instanced and t == "TEX_WHITE_NOISE" and n.noise_dimensions == "1D":
             # In 5.3 the 1D node exposes only W, with no Vector socket.
             return self.emit("white", [get("W")], 2 + int(out.name == "Color"))
@@ -597,8 +559,6 @@ class Compiler:
                 if n.inputs["Vector"].is_linked
                 else self.coord("UV" if t == "TEX_IMAGE" else "Generated", shift)
             )
-            if self.instanced and t == "TEX_SKY" and getattr(n, "sky_type", None) == "HOSEK_WILKIE":
-                return self.emit("hosek_sky", [uv], rows=sky_rows(n))
             if t == "TEX_IMAGE":
                 return self.image(n, uv, int(out.name == "Alpha"))
             if t == "TEX_GRADIENT":
@@ -613,10 +573,6 @@ class Compiler:
             if t == "TEX_WHITE_NOISE":
                 require(n.noise_dimensions == "3D", "white noise dimension")
                 return self.emit("white", [uv], color)
-            # A sky texture, for example, needs a directional evaluation.
-            # Keep the node type in the rejection and do not substitute its
-            # default socket color through the compatibility exporter.
-            require(n.inputs.get("Scale") is not None, f"{t} requires a dedicated texture evaluator")
             scale = get("Scale")
             if t == "TEX_CHECKER":
                 return self.emit("checker", [uv, scale, get(1), get(2)], color)
@@ -790,10 +746,9 @@ class Compiler:
             s = n.inputs.get(k)
             return s and (s.is_linked or s.default_value != 0)
 
-        beckmann = self.instanced and kind == 2 and n.distribution == "BECKMANN"
         if kind in (0, 2, 3, 4):
             require(
-                beckmann or n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
+                n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
                 "non-GGX microfacet",
             )
         scatter, settings = self.zero, self.zero
@@ -903,8 +858,7 @@ class Compiler:
                 )
             args[3:6] = [val("Density"), val("Anisotropy"), val("Absorption Color")]
             self.meta["node_transparent"] = True
-        # The distribution tag is local to each leaf. Keep legacy 0/1 graphs intact.
-        self.leaves.append([kind, 2 if beckmann else multi, args])
+        self.leaves.append([kind, multi, args])
 
     def lower_fixed(self):
         """Match just the lossless fixed Principled subset, including nested groups."""
@@ -981,7 +935,6 @@ class Compiler:
             fixed = self.lower_fixed()
             if fixed is not None:
                 return fixed
-        bump_reference = None
         if disp and mat.displacement_method != "DISPLACEMENT":
             require(
                 disp.type == "DISPLACEMENT"
@@ -994,24 +947,16 @@ class Compiler:
             )
             args = self.leaves[0][2]
             heights = [self.input(disp.inputs["Height"], shift) for shift in range(3)]
-            # Automatic displacement sets the shading normal before the
-            # surface graph runs. A tangent map builds its own frame from
-            # mesh attributes, while bump shadowing still needs that normal.
-            tangent_map = self.instanced and self.ops[args[2]][:2] == ["normal", 0]
-            normal = self.coord("Normal") if tangent_map or args[2] == self.zero else args[2]
-            bumped = self.emit(
+            normal = args[2] if args[2] != self.zero else self.coord("Normal")
+            args[2] = self.emit(
                 "bump",
                 [*heights, normal, self.one, self.input(disp.inputs["Scale"])],
                 2 if disp.space == "OBJECT" else 0,
             )
-            if tangent_map:
-                bump_reference = bumped
-            else:
-                args[2] = bumped
         # Cycles generates ORCO on the undisplaced surface. Evaluating it
         # from the displaced hit position makes textures slide on animation.
         original_coordinates = bool(disp and mat.displacement_method != "BUMP" and "Generated" in self.needs)
-        if original_coordinates and not self.instanced:
+        if original_coordinates:
             require(not self.attribute, "generated coordinates and attribute after displacement")
             for op in self.ops:
                 if op[0] == "coord" and op[1] % 32 == 0:
@@ -1042,10 +987,6 @@ class Compiler:
             needs=sorted(self.needs),
             limits=list(self.issues),
         )
-        if bump_reference is not None:
-            self.meta["node_graph"]["bump_reference"] = bump_reference
-        if self.instanced and not getattr(getattr(mat, "cycles", None), "use_bump_map_correction", True):
-            self.meta["node_graph"]["bump_map_correction"] = False
         return self.meta
 
 

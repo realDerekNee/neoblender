@@ -42,7 +42,7 @@ shading formula to select between the two tips here.
   the UI target even when the cap precedes the first check. Keep main's
   handling of an explicit zero, saturated counts and region margins.
   At threshold 0.01 and automatic minimum, the minimum is 64 and the
-  first check is at 80. The [Cycles policy](../bench/integrated/cycles_policy.py)
+  first check is at 80. The [Cycles policy](https://github.com/realDerekNee/neoblender/blob/bench/gpu-review-72/bench/integrated/cycles_policy.py)
   verifies the Blender 5.3 threshold and the enabled layers at runtime.
 * **Contacts.** Keep CPU's ordered BVH partner search. The opaque
   same-facing overlap marker is only consumed by Metal. The optional
@@ -105,4 +105,4 @@ node bench/default_pixels.mjs web /path/to/base
 ```
 
 For the separate, hardware-dependent three-way timing and quality test,
-see [Interleaved Metal stills](../scripts/gpu_review/README.md).
+see [Interleaved Metal stills](https://github.com/realDerekNee/neoblender/blob/bench/gpu-review-72/scripts/gpu_review/README.md).

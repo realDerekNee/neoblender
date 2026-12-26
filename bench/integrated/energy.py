@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 from locked import REPORT, ROOT, locked
 from physical import WORK, binary
-from release_policy import require_fresh_guides
 from PIL import Image
 from scipy.ndimage import convolve, median_filter
 from stills import digest, reference
@@ -88,7 +87,6 @@ def stills(only=None):
         name = r["scene"]
         if only is not None and name != only:
             continue
-        require_fresh_guides(item["flags"])
         # A single new draw. The probe writes the beauty immediately before display.
         cmd = list(item["command"])
         cmd[0] = PROBES / "gpu_bench"

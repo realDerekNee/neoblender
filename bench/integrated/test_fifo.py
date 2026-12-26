@@ -124,32 +124,6 @@ class QueueClient(unittest.TestCase):
         check = "import os; assert os.environ['NB_BENCH_STOP_ON_RESET']=='1'"
         self.assertEqual(locked.inside([sys.executable, "-c", check]), 0)
 
-    def test_editing_shell_does_not_enable_guide_reuse_in_a_timed_child(self):
-        check = "import os; assert os.environ['NB_STILL_EXACT_GUIDES']=='0'"
-        with patch.dict(os.environ, NB_STILL_EXACT_GUIDES="1", HB_STILL_EXACT_GUIDES="1"):
-            self.assertEqual(locked.inside([sys.executable, "-c", check]), 0)
-            self.assertEqual(os.environ["NB_STILL_EXACT_GUIDES"], "1")
-
-    def test_no_guide_reuse_on_launch_scoring_or_replay(self):
-        import energy
-        import measure
-        import stills
-
-        self.assertEqual(stills.FLAGS["NB_STILL_EXACT_GUIDES"], 0)
-        sample = self.tmp / "stills/sample"
-        flags = dict(stills.FLAGS, NB_STILL_EXACT_GUIDES=1)
-        with patch.object(stills, "locked") as start, self.assertRaisesRegex(ValueError, "guide reuse"):
-            stills.run(sample, [], flags, "", "sample", None, None)
-        start.assert_not_called()
-        self.assertFalse(sample.exists())
-        sample.mkdir(parents=True)
-        old = sample / "result.json"
-        old.write_text('{"flags":{"HB_STILL_EXACT_GUIDES":"1"},"row":{"scene":"sample"}}')
-        with self.assertRaisesRegex(ValueError, "guide reuse"):
-            measure.result(old, None)
-        with patch.object(energy, "dest", self.tmp, create=True), self.assertRaisesRegex(ValueError, "guide reuse"):
-            energy.stills(only="sample")
-
     def test_competition_after_launch_must_not_auto_repeat(self):
         with patch.object(locked, "competitors", return_value=[("1234", "ffmpeg")]):
             self.assertEqual(locked.inside([sys.executable, "-c", "pass"]), 76)

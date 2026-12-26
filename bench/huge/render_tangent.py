@@ -1,10 +1,11 @@
-"""Blender MikkTSpace on evaluated render triangles.
+"""Blender MikkTSpace on evaluated n-gon triangles only.
 
 The exact same routine is used in the foreground and in optional hosts.
 Never pass a Blender object between processes. Each worker owns its temp mesh.
 """
 
 import time
+import bpy
 import numpy as np
 
 
@@ -14,31 +15,10 @@ def data(items, field, n=1, dtype=np.float32):
     return a.reshape(-1, n)
 
 
-def spherical_uv(p):
-    """Cycles map_to_sphere on object-space vertices, including poles and the origin."""
-    x, y, z = p.T
-    radius = np.sqrt(x * x + y * y + z * z)
-    cosine = np.divide(z, radius, out=np.zeros_like(z), where=radius > 0)
-    u = np.where((x == 0) & (y == 0), 0, 0.5 - np.arctan2(x, y) / (2 * np.pi))
-    v = np.where(radius > 0, 1 - np.arccos(np.clip(cosine, -1, 1)) / np.pi, 0)
-    return np.column_stack((u, v))
-
-
-def spherical_tangents(p, cn, normals, groups):
-    """Build one frame across material slots, retaining each triangle corner."""
-    loops = np.concatenate([ls.ravel() for _, ls in groups])
-    vertices = cn[loops]
-    frame = mikk_on_render_triangles(p, vertices, normals[loops], spherical_uv(p)[vertices])
-    ends = np.cumsum([ls.size for _, ls in groups])
-    return np.split(frame, ends[:-1])
-
-
 def mikk_on_render_triangles(p, vertex_ids, normals, tex):
-    """Mikk on Blender's own evaluated loop triangles.
+    """Mikk on Blender's own evaluated loop triangles for ngons.
     Only the tangent input is expanded. The exported geometry stays untouched.
     """
-    import bpy
-
     temp = bpy.data.meshes.new("NB evaluated tangent inputs")
     try:
         n = len(vertex_ids)

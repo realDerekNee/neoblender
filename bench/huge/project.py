@@ -10,9 +10,7 @@ import bpy
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "bench/integrated"))
-from release_policy import compositor_active, pin_timing_seed
-import cycles_policy
-import raw_passes
+from release_policy import compositor_active
 job = json.loads(sys.argv[-1])
 dest = Path(job["dest"])
 
@@ -236,13 +234,6 @@ def render():
 
     import numpy as np
 
-    saved_engine = sc.render.engine
-    # Like bench/cycles_gpu_bench.py, request the Cycles comparator in this
-    # process only. Never substitute a camera, edit the source or run the
-    # Neo path through a different engine. Keep strict inspection by default.
-    if (saved_engine != "CYCLES" and job.get("cycles_control") and job["backend"] == "cycles"
-            and job.get("profile") == "scene" and sc.camera):
-        sc.render.engine = "CYCLES"
     if sc.render.engine != "CYCLES" or not sc.camera:
         raise ValueError("Requires the existing Cycles camera")
     if bpy.app.autoexec_fail:
@@ -283,22 +274,8 @@ def render():
         for view in sc.view_layers:
             if view.use:
                 view.cycles.denoising_store_passes = True
-    # The timing seed, like the sample budget, is supplied by the sweep.
-    # Animated seeds can otherwise collapse independent references to one.
-    seed_channels = pin_timing_seed(sc) if job.get("cycles_control") and job["backend"] == "cycles" else 0
-    paired = job.get("cycles_protocol") is not None
-    if paired:
-        if job["cycles_protocol"] != cycles_policy.POLICY or job["backend"] != "cycles":
-            raise ValueError("invalid unified sampling protocol")
-        if not cycles_policy.full_region(r):
-            raise ValueError("partial Cycles film")
-        sampling = cycles_policy.configure(sc, job["reference"])
-        bindings = raw_passes.bind(sc, job["reference"])
-    else:
-        if job.get("unified"):
-            c.use_sample_subset = False
-        c.use_adaptive_sampling = False
-        c.use_denoising = False
+    c.use_adaptive_sampling = False
+    c.use_denoising = False
     c.time_limit = 0
     c.use_animated_seed = False
     r.resolution_x = round(1080 * r.resolution_x / r.resolution_y)
@@ -333,11 +310,6 @@ def render():
         return dict(
             backend=c.device,
             rt=prefs.metalrt,
-            **({"use_sample_subset": c.use_sample_subset} if job.get("unified") or paired else {}),
-            **({"raw_consumers": raw_passes.receipt(bindings, job["reference"]),
-                "scene_film_exposure": c.film_exposure} if paired else {}),
-            **({"adaptive_threshold": c.adaptive_threshold, "adaptive_min_samples": c.adaptive_min_samples,
-                "film_exposure": c.film_exposure} if paired and not job["reference"] else {}),
             devices=devices,
             optimization=prefs.kernel_optimization_level,
             res=[w, h],
@@ -430,9 +402,6 @@ def render():
     for spec in job["sweep"].split(","):
         spp, seed, count = map(int, spec.split(":"))
         times = []
-        if paired and ((spp, count) != ((256, 1) if job["reference"] else (job.get("timing_samples", 32), 3))
-                       or (seed % cycles_policy.STRIDE in (233, 9941)) != job["reference"]):
-            raise ValueError("invalid reference or timed sweep")
         if not (job.get("skeletal") or job.get("keep_settings")) or (
             c.samples,
             c.seed,
@@ -471,16 +440,10 @@ def render():
             print("FRAME", spp, seed, elapsed, flush=True)
             if [r.compositor_device, r.compositor_precision] != configured:
                 raise ValueError("compositor changed during render")
-            if (c.samples, c.seed) != (spp, seed):
-                raise ValueError(f"requested samples/seed {(spp, seed)}, rendered {(c.samples, c.seed)}")
-            wanted = dict(settings, frame=STEPS[step] if take is not None else settings["frame"])
-            actual = transport()
-            if paired and (cycles_policy.receipt(sc, job["reference"]) != sampling
-                           or c.time_limit != 0 or c.use_animated_seed):
-                raise ValueError("Cycles profile drift")
-            if wanted != actual:
-                changed = {key: (v, actual[key]) for key, v in wanted.items() if actual[key] != v}
-                raise ValueError(f"settings changed during render {changed}")
+            if (c.samples, c.seed) != (spp, seed) or dict(
+                settings, frame=STEPS[step] if take is not None else settings["frame"]
+            ) != transport():
+                raise ValueError("settings changed during render")
             if not rows and len(times) == 1:
                 if observer:
                     metal = observer.stop_probe()
@@ -528,13 +491,10 @@ def render():
         json.dumps(
             {
                 "transport": settings,
-                **({"sampling": sampling} if paired else {}),
                 "persistent": r.use_persistent_data,
                 "cpu_threads": [r.threads_mode, r.threads],
                 "configured": configured,
                 "project_device": project_device,
-                "saved_engine": saved_engine,
-                "pinned_seed_channels": seed_channels,
                 "project": describe(),
                 "rows": rows,
                 "blender": bpy.app.version_string,

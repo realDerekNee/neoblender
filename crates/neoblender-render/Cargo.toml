@@ -55,7 +55,3 @@ cc = { version = "1.2", optional = true }
 [[example]]
 name = "instanced"
 required-features = ["huge-scenes"]
-
-[[example]]
-name = "physics_audit"
-required-features = ["huge-scenes", "bench-linear"]

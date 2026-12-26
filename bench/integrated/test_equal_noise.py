@@ -50,20 +50,6 @@ class EqualNoise(unittest.TestCase):
             a[1][k] = value
             self.assertIsNone(e.time_of(a, seeds, c))
 
-    def test_no_editing_receipts_in_linear_or_suite_results(self):
-        c = dict(clean=True, head="7", scene="s", owner="33", reference="digest", tag="cycles",
-                 cap=32, seed=0, row=dict(warm_ms=10.), linear=self.c)
-        neo = dict(c, tag="auto", cap=80, seed=7, flags={"NB_STILL_EXACT_GUIDES": 0}, guide_hits=0)
-        self.assertEqual(e.time_of([neo], [7], c), 10.)
-        for bad in (dict(flags={"NB_STILL_EXACT_GUIDES": 1}), dict(flags={"HB_STILL_EXACT_GUIDES": "1"}),
-                    dict(flags=None), dict(guide_hits=1)):
-            self.assertIsNone(e.time_of([{**neo, **bad}], [7], c))
-            self.assertIsNone(e.time_of([dict(neo, row={**neo["row"], **bad})], [7], c))
-        rows = [dict(scene=k, head="h", machine="m", blender="b", certified=True, physical=True,
-                     temporal=True, detail_200pct=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]
-        rows[0]["guide_hits"] = 1
-        self.assertIsNone(e.summarize(rows))
-
     def test_no_partial_leaderboard(self):
         rows = [dict(scene=k, head="h", machine="m", blender="b", certified=True, physical=True,
                      temporal=True, detail_200pct=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]

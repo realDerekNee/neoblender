@@ -96,6 +96,9 @@ class Extended(Surface):
                 uv = self.emit("vector", [uv, get("W"), self.zero, self.zero], 0)
             return self.emit("noise", [uv, *map(get, ("Scale", "Detail", "Roughness", "Lacunarity", "Distortion"))],
                              int(out.name == "Color") + 2 * int(not n.normalize))
+        if n.type == "AMBIENT_OCCLUSION":
+            self.note("local AO node approximated by its unoccluded input, ray visibility remains active")
+            return self.input(n.inputs["Color"], shift) if out.name == "Color" else self.one
         try:
             return super().output(out, shift)
         except Unsupported as err:
@@ -155,8 +158,6 @@ class Extended(Surface):
                 self.meta["node_transparent"] = True
                 self.leaves.append([13, 0, a])
                 return
-        if n.type == "BSDF_GLOSSY" and n.distribution == "BECKMANN" and self.instanced:
-            return super().shader(n, weight, depth)
         if n.type in ("BSDF_GLOSSY", "BSDF_GLASS", "BSDF_REFRACTION") and n.distribution not in ("GGX", "MULTI_GGX"):
             self.note(f"{n.type} {n.distribution} approximated with GGX, retaining roughness and IOR")
             n = SimpleNamespace(type=n.type, inputs=n.inputs, distribution="GGX", mute=n.mute)
