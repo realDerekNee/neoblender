@@ -85,3 +85,25 @@ the top of `zephyr-motion.nb` and decode the RGB frames. Repeat with
 `--shutter 0` for a motion-free control. Check the tips behind the grille
 at frames 20 and 21, the fixed gold wires and the plinth dial. A still
 render at an integer frame has no shutter interval.
+
+## Inspect fine highlights at fixed sample count
+
+Run the commands on the first line of the three example files with
+`NB_VIDEO_RGB=1`. These specify `NB_DENOISER=guided` to match the Web
+preview. Keep each frame's exposure, seed, shutter, view and dimensions
+identical between revisions. Extract RGB PNGs before compression to
+4:2:0. Compare Zephyr and Amber at frames 20 and 21, Relay at 30 and 31.
+Use a separate high-sample render of **each exposure**, including the
+moving blades, as a reference. A shutter-off reference cannot measure
+noise in a shutter-on image.
+
+The residual at each pixel is the displayed Rec.709 luma minus the
+reference luma. Subtract a Gaussian blur of that residual (sigma 1 px,
+radius 3 px) and report its RMS and the fraction of absolute values above
+10 on the 0–255 scale. Include a halo when filtering a crop. Report edge
+response separately by projecting the candidate gradient onto the
+reference gradient where the latter has magnitude at least 8. This keeps
+isolated spikes from counting as resolved detail. For adjacent exposures
+measure the difference of their reference-subtracted residuals. Also
+inspect the original frames as fine motion and denoising in the reference
+can bias all three measures.
