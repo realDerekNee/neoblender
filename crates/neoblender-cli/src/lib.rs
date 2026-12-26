@@ -301,7 +301,7 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err("--require-expect is only available for DSL scripts with eval".into());
     }
     match args[1].as_str() {
-        "eval" => cmd_eval_scene(&args[2..], None),
+        "eval" => cmd_eval_scene(&args[2..], None, None),
         "bpy" => bpy::run(&args[2..]),
         "three" => three::run(&args[2..]),
         "render" => {
@@ -316,7 +316,7 @@ fn run(args: &[String]) -> Result<(), String> {
             } else {
                 let scene = serde_json::from_slice(&input).map_err(|e| e.to_string())?;
                 drop(input);
-                cmd_eval_scene(&args[3..], Some(scene))
+                cmd_eval_scene(&args[3..], Some(scene), None)
             }
         }
         "relight" => relight::run(&args[2..]),
@@ -643,7 +643,8 @@ fn blend_notes(st: &neoblender_bridge::CompileStats) -> String {
     notes
 }
 
-fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(), String> {
+fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Option<&str>) -> Result<(), String> {
+    use neoblender_render::video::VideoSampling;
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
     let mut outs: Vec<String> = Vec::new();
@@ -1007,6 +1008,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if ir.is_none() {
         destinations::scene(script_path.as_deref().filter(|p| *p != "-"), args, None)?;
     }
+    let write_ir = |scene: &neoblender_ir::Scene| -> Result<(), String> {
+        if let Some(path) = ir_out {
+            std::fs::write(path, serde_json::to_vec(scene).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            artifact(Path::new(path), "ir", serde_json::json!({}));
+        }
+        Ok(())
+    };
     let table = agx::source(args)?;
     if revert {
         if table.is_some() {
@@ -1021,6 +1029,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         // Put the pixels of the last region render back; the scene is not evaluated.
         if region_arg.is_some() {
             return Err("--revert undoes the last --region render; use one or the other".into());
+        }
+        // Native bpy can export its captured IR even when only reverting a still.
+        if let Some(scene) = &ir {
+            write_ir(scene)?;
         }
         let p = pathtrace_out.as_deref().unwrap_or_default();
         let t = Instant::now();
@@ -1080,28 +1092,30 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         motion_steps,
         temporal_stability: !no_temporal,
     };
-    let filter = temporal_filter.map(|flag| {
-        use neoblender_render::video::VideoSampling;
-        if flag == "--temporal-filter=centered" {
-            VideoSampling::CpuCentered {
-                seed: explicit_seed,
-                glass_samples,
-            }
-        } else {
-            VideoSampling::CpuReproject {
-                seed: explicit_seed,
-                glass_samples,
-            }
-        }
-    });
-    if let Some(policy) = filter {
+    // Validate exactly the policy passed to the encoder, including GPU seeds and
+    // unseeded explicit devices, before prewarming or writing any companion file.
+    let (movie_mode, movie_policy) = if mp4_out.is_some() && mp4_pathtrace {
+        let (samples, default_policy) = movie_sampling(samples)?;
         let mode = VideoMode::PathTrace {
-            samples: pt_samples,
+            samples,
             denoise: !no_denoise,
         };
+        let policy = match (temporal_filter, explicit_seed) {
+            (Some("--temporal-filter=centered"), seed) => VideoSampling::CpuCentered { seed, glass_samples },
+            (Some(_), seed) => VideoSampling::CpuReproject { seed, glass_samples },
+            (None, Some(seed)) if device == neoblender_render::RenderDevice::Gpu => VideoSampling::GpuSeeded(seed),
+            (None, Some(seed)) => VideoSampling::CpuSeeded { seed, glass_samples },
+            (None, None) if glass_samples > 0 => VideoSampling::CpuGlass(glass_samples),
+            _ => default_policy,
+        };
         policy.validate_filter(width, height, mode, vopts, device)?;
-        device = neoblender_render::RenderDevice::Cpu;
-    }
+        if temporal_filter.is_some() {
+            device = neoblender_render::RenderDevice::Cpu;
+        }
+        (mode, policy)
+    } else {
+        (VideoMode::Studio, VideoSampling::Preview)
+    };
     // Overlap Metal start-up (~17 ms) with script evaluation.
     if mp4_out.is_some() && mp4_pathtrace && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::prepare_persistent();
@@ -1137,6 +1151,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let movie = movie_plan(&session.scene.timeline, args)?;
+    write_ir(&session.scene)?;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
     let cached = std::cell::OnceCell::new();
     let current = || cached.get_or_init(|| evaluate_frame(&session.scene, eval_frame_num));
@@ -1605,45 +1620,22 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if let (Some(p), Some(range)) = (&mp4_out, movie) {
         let t = Instant::now();
         let bounds = [*range.frames().start(), *range.frames().end()];
-        let (movie_spp, mut sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
-        if mp4_pathtrace {
-            use neoblender_render::video::VideoSampling;
-            if let Some(policy) = filter {
-                sampling = policy;
-            } else if let Some(seed) = explicit_seed {
-                sampling = if device == neoblender_render::RenderDevice::Gpu {
-                    VideoSampling::GpuSeeded(seed)
-                } else {
-                    VideoSampling::CpuSeeded { seed, glass_samples }
-                };
-            } else if glass_samples > 0 {
-                sampling = VideoSampling::CpuGlass(glass_samples);
-            }
-        }
-        let mode = if mp4_pathtrace {
-            VideoMode::PathTrace {
-                samples: movie_spp,
-                denoise: !no_denoise,
-            }
-        } else {
-            VideoMode::Studio
-        };
         let st = neoblender_render::video::render_timeline_mp4_with_sampling(
             &session.scene,
             range,
             width,
             height,
-            mode,
+            movie_mode,
             vopts,
             device,
             look,
             exposure,
-            sampling,
+            movie_policy,
             Path::new(p),
         )?;
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
         if json_out {
-            let mut details = video_details(&st, width, height, mode, wall_ms);
+            let mut details = video_details(&st, width, height, movie_mode, wall_ms);
             details["frame_range"] = serde_json::json!(bounds);
             if let Some(flag) = temporal_filter {
                 let centered = flag == "--temporal-filter=centered";
