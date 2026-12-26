@@ -1218,13 +1218,15 @@ fn eval_with_sheet(
         if session.scene.environment.bloom.is_some() {
             return Err("GPU animation does not support bloom. Disable bloom or use --device cpu.".into());
         }
+        let range = movie.as_ref().ok_or("missing path-traced movie range")?;
+        neoblender_render::video::validate_gpu_shutter(&session.scene, range, movie_mode, vopts)?;
         movie_policy.validate_filter(width, height, movie_mode, vopts, device)?;
         requests::check_gpu_movie_size(
             (width, height),
             movie_mode,
             vopts,
             &session.scene,
-            movie.as_ref().ok_or("missing path-traced movie range")?,
+            range,
             Path::new(path),
         )?;
         neoblender_render::prepare_persistent();

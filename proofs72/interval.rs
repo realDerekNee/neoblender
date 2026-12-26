@@ -41,3 +41,51 @@ fn review72_public_frame_and_timeline_controls() {
     assert_eq!(recovered.camera_optics.lens_mm,Some(60.));
     assert_eq!(render(None,&[recovered]),midpoint);
 }
+
+#[test]
+fn review72_followed_subject_never_moves_relative_to_its_camera_at_a_cut() {
+    let mut session = neoblender_dsl::SceneSession::new();
+    session.eval_script(include_str!("../../../fixtures72/follow-cut.nb"), true).unwrap();
+    let scene = &session.scene;
+    let sample = |t| neoblender_kernel::evaluate_frame(scene, t);
+    let eye = |pose: &EvaluatedFrame| crate::pathtracer::resolve_gpu_camera(scene, pose, 1.5).0.eye[0];
+    for (time, expected) in [(0.,-3.),(0.25,-3.),(0.5,3.),(0.75,3.)] {
+        let pose = sample(time);
+        println!("t={time} camera={} target={} subject={}", eye(&pose),pose.camera_target[0],pose.scene_aabb.center().x);
+        assert_eq!(pose.scene_aabb.center().x,expected);
+        assert_eq!(eye(&pose),expected as f32);
+    }
+    for motion_steps in [2,1] {
+        let options = VideoOptions { shutter:1., motion_steps, ..Default::default() };
+        let plan = GpuShutter::new(scene,16,options);
+        let Ok(steps) = plan.steps_at(0.) else { continue };
+        let (ends,starts)=gpu_shutter_poses(0.,1.,steps,&sample);
+        for (start,end) in starts.iter().zip(&ends) {
+            println!("requested {motion_steps} planned {steps} frozen subject x={} camera {} -> {}", start.scene_aabb.center().x, eye(start), eye(end));
+            assert_eq!(eye(start),eye(end),"camera pans while the followed geometry is held at the start");
+        }
+    }
+}
+
+#[test]
+fn review72_decimal_cut_alignment() {
+    let mut failed = vec![];
+    for (duration,cut) in [(1.,0.5),(0.5,0.5),(0.1,0.1),(0.6,0.3),(0.8,0.4)] {
+        let mut session = neoblender_dsl::SceneSession::new();
+        let input=include_str!("../../../fixtures72/midcut.nb").replace("0..0.5", &format!("0..{cut}"));
+        session.eval_script(&input, true).unwrap();
+        let scene=&session.scene;
+        let options=VideoOptions { shutter:duration, motion_steps:1,..Default::default() };
+        let plan=GpuShutter::new(scene,16,options);
+        let result=plan.steps_at(0.);
+        println!("shutter {duration} actual {} cut {} -> {result:?}",plan.duration,cut);
+        if let Ok(count)=result {
+            let evaluate=|t| neoblender_kernel::evaluate_frame(scene,t);
+            let (ends,starts)=gpu_shutter_poses(0.,plan.duration,count,&evaluate);
+            for (a,b) in starts.iter().zip(ends.iter()) {
+                assert_eq!(a.camera_optics.lens_mm,b.camera_optics.lens_mm,"step became a zoom");
+            }
+        } else {failed.push((duration,cut));}
+    }
+    assert!(failed.is_empty(),"representable cuts rejected: {failed:?}");
+}

@@ -6,7 +6,7 @@ import {MeshoptEncoder} from 'meshoptimizer';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
-import {CameraPointers} from './camera-pointer.mjs';
+import {CameraPointers, restoreCaptureFov} from './camera-pointer.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {attachCameraControls, bindCameraZoom, zoomCameraIndex} from './camera-zoom.mjs';
 
@@ -38,6 +38,19 @@ function fixture(interpolation = 'LINEAR', values = [0, 1, 0.8, 0.4]) {
     },
     resources: {'keys.bin': bytes}
   };
+}
+
+{
+  const root = (await io.readJSON(fixture())).getRoot();
+  const zoom = root.listExtensionsUsed().find(ext => ext instanceof CameraPointers);
+  const lenses = () => root.listCameras().map(camera => camera.getYFov());
+  for (const fov of [null, '60', 0, 180, Infinity]) restoreCaptureFov(root, zoom, fov);
+  assert.deepEqual(lenses(), [1, 0.8, 0.9]);
+  restoreCaptureFov(root, zoom, 90);
+  assert.deepEqual(lenses(), [Math.PI / 2, 0.8, 0.9]);
+  root.listCameras()[0].dispose();
+  restoreCaptureFov(root, zoom, 45); // active camera now has a zoom track
+  assert.deepEqual(lenses(), [0.8, 0.9]);
 }
 
 async function roundTrip(src) {
@@ -109,6 +122,43 @@ for (const Camera of [THREE.PerspectiveCamera, THREE.OrthographicCamera]) {
   controls.reset();
   assert.ok(camera.quaternion.angleTo(rotation) < 1e-6);
   assert.ok(camera.position.distanceTo(eye) < 1e-8);
+
+  // The mixer can roll the camera after controls were attached. A wheel
+  // event starts a gesture before applying the first dolly.
+  camera.rotateZ(Math.PI / 2);
+  const rolled = camera.quaternion.clone();
+  controls.dispatchEvent({type: 'start'});
+  controls.dollyIn(0.9);
+  controls.dispatchEvent({type: 'end'});
+  assert.ok(camera.quaternion.angleTo(rolled) < 1e-6, 'first dolly must preserve animated roll');
+  assert.ok(Camera === THREE.PerspectiveCamera ? camera.position.distanceTo(eye) > 0.01 : camera.zoom !== 1);
+  controls.reset();
+  assert.ok(camera.quaternion.angleTo(rotation) < 1e-6, 'reset must restore the original roll');
+  assert.ok(camera.position.distanceTo(eye) < 1e-8);
+  assert.equal(camera.zoom, 1);
+
+  // A horizontal drag after a pose change must orbit about the new up
+  // direction. Saving that view must survive a later change of orbit axis.
+  camera.position.set(1, 2, 4);
+  camera.quaternion.copy(rolled);
+  const screenUp = () => new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const axis = screenUp();
+  controls.dispatchEvent({type: 'start'});
+  controls.rotateLeft(0.15);
+  controls.dispatchEvent({type: 'end'});
+  assert.ok(Math.abs(camera.quaternion.angleTo(rolled) - 0.15) < 1e-6);
+  assert.ok(screenUp().distanceTo(axis) < 1e-6);
+  controls.saveState();
+  const savedPosition = camera.position.clone(), savedRotation = camera.quaternion.clone();
+  camera.rotation.set(0, 0, Math.PI);
+  const inverted = camera.quaternion.clone();
+  controls.dispatchEvent({type: 'start'});
+  controls.dollyOut(0.9);
+  controls.dispatchEvent({type: 'end'});
+  assert.ok(camera.quaternion.angleTo(inverted) < 1e-6);
+  controls.reset();
+  assert.ok(camera.quaternion.angleTo(savedRotation) < 1e-6);
+  assert.ok(camera.position.distanceTo(savedPosition) < 1e-8);
 }
 
 const unsupported = fixture();

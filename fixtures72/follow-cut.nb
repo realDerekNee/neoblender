@@ -1,0 +1,5 @@
+timeline(fps=24,frames=2)
+env("solid",color=#000000,strength=0)
+a=cube(1) | mat("emissive_cyan",emission_strength=1)
+anim(a,0..0.5,from_pos=(-3,0,0),to_pos=(3,0,0),ease="step")
+cam("hero",frame=a,angle=(0,0),lens=36)

@@ -289,6 +289,7 @@ cam("hero", pos=(0,-3.6,0), target=(0,0,0), lens=42)
                 focus,
                 adaptive,
                 true,
+                None,
             )
         };
         let uniform = trace(50, 0, None);

@@ -23,8 +23,9 @@ jobs:
       - name: Attach host-side tests for exposure endpoints and post-OIDN windows
         run: python3 proofs72/attach.py
       - name: Compare shutter and chroma controls on the reviewed product revision
-        run: cargo test --locked -p neoblender-render --lib review72_ -- --nocapture
-      - name: Confirm resized slots reject refit before upload
-        run: cargo test --locked -p neoblender-render --lib skinned_emitter_topology_changes_require_rebuild -- --nocapture
-      - name: Validate Metal animation size limits using metadata only
-        run: cargo test --locked -p neoblender-cli --lib movie_filter_size_ -- --nocapture
+        run: cargo test --locked -p neoblender-render --lib review72_ -- --nocapture --test-threads=1
+      - name: Check actual CLI validation and sentinels on a no-device host
+        if: always()
+        run: |
+          cargo build --locked -p neoblender-cli --bin neoblender
+          python3 proofs72/decimal_cli.py

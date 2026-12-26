@@ -558,6 +558,51 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU"]
+    fn metal_lightmix_camera_hidden_mirror_keeps_wall_guides_and_depth() {
+        let opts = PathTraceOptions {
+            width: 33,
+            height: 25,
+            samples: 4,
+            device: crate::RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let capture = |wall: &str, cover: &str| {
+            let s = scene(&format!(
+                r##"env("solid",color=#000000,strength=0)
+{wall}
+{cover}
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+"##
+            ));
+            let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+            let hdr = render_hdr(&s, &ev, &opts).unwrap();
+            assert_eq!(hdr.stats.device, "metal");
+            hdr
+        };
+        let wall = r#"wall=box(10,.1,10) | mat("matte_white")"#;
+        let cover = r#"cover=box(10,.1,10) | move(0,-2,0) | mat("mirror",roughness=.01)
+ray_visibility("cover",camera=false)"#;
+        let center = 12 * 33 + 16;
+        let control = capture(wall, "");
+        let hidden = capture(wall, cover);
+        assert!((control.depth[center] - 3.95).abs() < 0.01);
+        assert!(control.albedo[center][0] > 0.8 && control.normal[center][1] < -0.99);
+        assert!((hidden.depth[center] - control.depth[center]).abs() < 0.005);
+        for c in 0..3 {
+            assert!((hidden.albedo[center][c] - control.albedo[center][c]).abs() < 0.005);
+            assert!((hidden.normal[center][c] - control.normal[center][c]).abs() < 0.005);
+        }
+        // With nothing behind the two null intersections, keep the miss sentinel.
+        let miss = capture("", cover);
+        assert!(miss.depth[center] >= 64990.);
+        assert_eq!(miss.albedo[center], [0.; 3]);
+        assert_eq!(miss.normal[center], [0.; 3]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
     fn core_metal_sparse_fused() {
         use crate::adaptive::TEST_THRESHOLD;

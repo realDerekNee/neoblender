@@ -221,12 +221,15 @@ NB_INLINE float texture_alpha(uint32_t tri, float u, float v);
 NB_INLINE void sample_surface(uint32_t tri, float u, float v, float3 &base, float &rough, float &metal, float3 &emission,
                               float3 &n, bool &unlit);
 
+NB_INLINE bool has_mapped_alpha(const NbTexMat &tm) {
+    return (tm.ids1[3] & 2u) != 0u || tm.factors[3] > 0.0f;
+}
 NB_INLINE float texture_alpha(uint32_t tri, float u, float v) {
     uint32_t mid = TRI(tri).mat;
     float tr = MAT(mid).p2[1];
     if (FC_HAS_TEXTURE) {
         const NbTexMat &tm = TEXMAT(mid);
-        if ((tm.ids1[3] & 2u) || tm.factors[3] > 0.0f) {
+        if (has_mapped_alpha(tm)) {
             float a = (1.0f - tr) * sample_map(tm.ids0[0], tri, u, v).w * sample_map(tm.ids1[0], tri, u, v).y;
             a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
             if (tm.factors[3] > 0.0f && a < tm.factors[3]) return 1.0f;
@@ -1476,6 +1479,11 @@ NB_INLINE bool sample_light(float3 p, float4 u, LightSample &out) {
         float cos_l = fabsf(dot(v3(TRI(ml.tri).gn), dir));
         if (cos_l <= 1e-6f) return false;
         out.dir = dir; out.dist = dist; out.le = v3(ml.le); out.pdf = psel * pm / ml.area * d2 / cos_l; out.mis = true;
+        // ml.le already accounts for constant alpha. Integrate textured
+        // coverage at the sampled barycentrics without changing selection.
+        if (FC_HAS_TEXTURE && has_mapped_alpha(TEXMAT(TRI(ml.tri).mat))) {
+            out.le = out.le * (1.0f - texture_alpha(ml.tri, a, b));
+        }
         return true;
     }
     const NbLightG &l = LIGHT(idx);
@@ -1838,7 +1846,6 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
     // A face of a coincident pair takes its exact surface point, so both faces see the same event.
     const uint32_t cflag = CONTACT_FLAG(h.tri);
     float3 p = cflag == 2u ? tri_point(h.tri, h.u, h.v) : o + d * h.t;
-    if (st.camera_ray) st.prim_depth = fminf(h.t, 65000.0f);
     st.path_len += h.t;
     float3 wi = -d;
     float3 gn = v3(tri.gn);
@@ -1862,6 +1869,11 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                                       (source_in_alpha_as(h.tri) ? SOURCE_ALPHA_BIT : 0u);
                     } else {
                         st.o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
+                        if (st.camera_ray) {
+                            float advance = dot(st.o - p, d);
+                            st.path_len += advance;
+                            st.mis_distance += advance;
+                        }
                         st.skip_tri = h.tri;
                     }
                 } else {
@@ -1872,6 +1884,9 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
             }
         }
     }
+    // The wavefront kernel restores path_len from mis_distance on camera rays.
+    // Commit depth only after rejecting null hits; misses retain the sentinel.
+    if (st.camera_ray) st.prim_depth = fminf(st.path_len, 65000.0f);
     if (FC_HAS_EXT && st.camera_ray && st.raster_depth < 0.0f && P.fog[3] > 0.0f)
         st.raster_depth = st.path_len * dot(d, v3(P.fwd));
 
@@ -1920,6 +1935,11 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                 st.tp *= base;
                 st.o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
                 st.mis_distance += h.t;
+                if (st.camera_ray) {
+                    float advance = dot(st.o - p, d);
+                    st.path_len += advance;
+                    st.mis_distance += advance;
+                }
                 st.n_transp += 1;
             }
             st.skip_tri = h.tri;
