@@ -41,6 +41,7 @@ mod cpu_emitters;
 mod cpu_lightmix;
 mod cpu_samples;
 mod cpu_shutter;
+mod cpu_temporal;
 use cpu_samples::CpuSamples;
 mod glass_flux;
 mod layer_mean;
@@ -5051,7 +5052,7 @@ pub fn render_pathtrace_gpu_only(
             for k in 0..parts {
                 pass.seed = opts.seed.wrapping_add(u64::from(k) * 1009);
                 eprintln!("caustic-part: {} of {} seed={}", k + 1, parts, pass.seed);
-                let (im, mut st) = try_trace(scene, frame, &pass, true, Some(&mut accumulator), None)?;
+                let (im, mut st) = try_trace(scene, frame, &pass, true, Some(FilmPass::Mean(&mut accumulator)), None)?;
                 if st.device != "metal" || st.denoiser != "oidn-quality-metal" || accumulator.count != k + 1 {
                     return Err("independent studio parts require successful Metal and OIDN quality".into());
                 }
@@ -5346,12 +5347,17 @@ fn render_pathtrace_traced(
     try_trace(scene, frame, opts, false, None, None).expect("CPU fallback always enabled")
 }
 
+enum FilmPass<'a> {
+    Mean(&'a mut FilmMean),
+    Pair(&'a mut cpu_temporal::History),
+}
+
 fn try_trace(
     scene: &Scene,
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
     require_gpu: bool,
-    accumulator: Option<&mut FilmMean>,
+    pass: Option<FilmPass<'_>>,
     cpu_movie: Option<&mut cpu_shutter::Prepared>,
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
     let t0 = Instant::now();
@@ -5606,6 +5612,11 @@ fn try_trace(
     };
     lap("haze+sun", tp);
     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.ms);
+    let (accumulator, history) = match pass {
+        Some(FilmPass::Mean(mean)) => (Some(mean), None),
+        Some(FilmPass::Pair(history)) => (None, Some(history)),
+        None => (None, None),
+    };
     let (img, mut st) = finish_render(
         opts,
         win,
@@ -5623,6 +5634,9 @@ fn try_trace(
         post.as_ref(),
         accumulator,
     );
+    if let Some(history) = history {
+        history.observe(scene, frame, ctx, &post_rays);
+    }
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
     }
@@ -7724,6 +7738,9 @@ pub struct AnimRenderStats {
     pub render_cpu_ms: f64,
     /// Frames delivered through the CPU, including exact holds.
     pub cpu_frames: usize,
+    /// Additional independently traced CPU observations before an aligned
+    /// cut. Included in CPU time, excluded from delivered frame counts.
+    pub cpu_preroll_frames: usize,
     /// Non-incremental GPU frames lack the animation session's device timestamps.
     pub single_frame_gpu_ms: f64,
     pub single_frame_gpu_frames: usize,
@@ -8003,6 +8020,7 @@ pub struct AnimSequenceRenderer {
     device: RenderDevice,
     temporal_enabled: bool,
     pub(crate) locked_seed: Option<u32>,
+    cpu_history: Option<Box<cpu_temporal::History>>,
     display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
     cpu_movie: Option<Box<cpu_shutter::Prepared>>,
@@ -8274,6 +8292,7 @@ impl AnimSequenceRenderer {
             device,
             temporal_enabled: temporal_stability,
             locked_seed: None,
+            cpu_history: None,
             display: (ViewTransform::AgX, 0.),
             postprocess,
             cpu_movie: None,
@@ -8687,6 +8706,26 @@ impl AnimSequenceRenderer {
         }
     }
 
+    pub(crate) fn enable_cpu_reprojection(&mut self) {
+        self.cpu_history = Some(Box::new(cpu_temporal::History::new(
+            self.width as usize,
+            self.height as usize,
+        )));
+    }
+
+    pub(crate) fn resolve_cpu_observation(&mut self, frame: PendingAnimFrame) -> PendingAnimFrame {
+        let Some(history) = self.cpu_history.as_deref_mut() else {
+            return frame;
+        };
+        let start = Instant::now();
+        let result = history.resolve(frame);
+        self.stats.temporal_ms = history.ms;
+        self.stats.temporal_history_pixels = history.changed;
+        self.stats.temporal_min_history_pixels = history.min_changed.unwrap_or(0);
+        self.stats.render_cpu_ms += start.elapsed().as_secs_f64() * 1e3;
+        result
+    }
+
     pub(crate) fn trace_exposure<'f>(
         &mut self,
         scene: &Scene,
@@ -8713,7 +8752,14 @@ impl AnimSequenceRenderer {
         };
         let start = Instant::now();
         // The video writer applies the look once, including per-frame grain.
-        let (image, profile) = cpu_shutter::render_poses(scene, frame, poses, &opts, self.cpu_movie.as_deref_mut());
+        let cache = self.cpu_movie.as_deref_mut();
+        let (image, profile) = if let Some(history) = self.cpu_history.as_deref_mut() {
+            debug_assert_eq!(poses.len(), 0);
+            try_trace(scene, frame, &opts, false, Some(FilmPass::Pair(history)), cache)
+                .expect("CPU fallback always enabled")
+        } else {
+            cpu_shutter::render_poses(scene, frame, poses, &opts, cache)
+        };
         self.stats.denoiser = profile.denoiser;
         let ms = start.elapsed().as_secs_f64() * 1e3;
         if profile.device == "cpu" {

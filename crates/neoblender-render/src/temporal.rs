@@ -86,6 +86,11 @@ fn cr_weight(t: f32, k: usize) -> f32 {
 /// a moving camera low-passes the history further every frame (soft glass edges, smeared refracted
 /// texture). Same expression order as `metal_post.metal::history_cr`.
 fn history_catmull_rom(prev: &[[f32; 3]], w: usize, h: usize, fx: f32, fy: f32) -> [f32; 3] {
+    resample_history(w, h, fx, fy, |i| prev[i])
+}
+
+#[inline]
+pub(crate) fn resample_history(w: usize, h: usize, fx: f32, fy: f32, read: impl Fn(usize) -> [f32; 3]) -> [f32; 3] {
     let ix0 = fx.floor() as i64;
     let iy0 = fy.floor() as i64;
     let tx = fx - ix0 as f32;
@@ -98,7 +103,7 @@ fn history_catmull_rom(prev: &[[f32; 3]], w: usize, h: usize, fx: f32, fy: f32) 
         let mut row = [0.0f32; 3];
         for k in 0..4 {
             let xx = (ix0 - 1 + k as i64).clamp(0, w as i64 - 1) as usize;
-            let v = prev[yy * w + xx];
+            let v = read(yy * w + xx);
             let wk = cr_weight(tx, k);
             for c in 0..3 {
                 row[c] += v[c] * wk;

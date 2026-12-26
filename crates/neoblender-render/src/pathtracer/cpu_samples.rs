@@ -2,17 +2,23 @@
 //! deterministic pinhole query is independent of the path samples. A rare
 //! contribution cannot cause the pixel that produced it to change budget.
 
-use super::{add, intersect, scale, CpuCam, Ctx};
+use super::{add, intersect, scale, CpuCam, Ctx, Hit};
 use std::ops::Range;
 
 fn sees_glass(ctx: &Ctx, cam: &CpuCam, x: usize, y: usize) -> bool {
     let dir = cam.dir(x as f32 + 0.5, y as f32 + 0.5);
-    let mut origin = cam.eye;
+    first_visible(ctx, cam.eye, dir).is_some_and(|hit| {
+        let tri = &ctx.cpu_tris()[hit.tri as usize];
+        ctx.mats[tri.mat_idx as usize].m.transmission > 1e-4
+    })
+}
+
+#[inline]
+pub(super) fn first_visible(ctx: &Ctx, mut origin: [f32; 3], dir: [f32; 3]) -> Option<Hit> {
     let mut skip = u32::MAX;
+    let mut distance = 0.;
     for _ in 0..=ctx.transport.transparent {
-        let Some(hit) = intersect(ctx.bvh4(), origin, dir, f32::INFINITY, skip) else {
-            return false;
-        };
+        let mut hit = intersect(ctx.bvh4(), origin, dir, f32::INFINITY, skip)?;
         let tri = &ctx.cpu_tris()[hit.tri as usize];
         let material = &ctx.mats[tri.mat_idx as usize];
         // Honor camera visibility and fully cut-out texels. A partial
@@ -20,12 +26,14 @@ fn sees_glass(ctx: &Ctx, cam: &CpuCam, x: usize, y: usize) -> bool {
         if material.m.ray_hidden & neoblender_ir::RayVisibility::CAMERA == 0
             && material.alpha_pass(tri, Some([hit.u, hit.v])) < 1.
         {
-            return material.m.transmission > 1e-4;
+            hit.t += distance;
+            return Some(hit);
         }
         skip = hit.tri;
+        distance += hit.t;
         origin = add(origin, scale(dir, hit.t));
     }
-    false
+    None
 }
 
 /// For each shutter stratum the two ranges are slices of two independent

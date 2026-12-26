@@ -85,7 +85,8 @@ pub struct VideoOptions {
     pub shutter: f32,
     /// Number of stratified sub-frame steps for object motion blur when `shutter > 0.0`.
     pub motion_steps: u32,
-    /// Enable screen-space temporal reprojection + variance-clamped filtering to eliminate denoiser flicker.
+    /// Enable history where supported, and the default CPU four-seed cycle.
+    /// For explicit CPU filtering choose [`VideoSampling::CpuReproject`].
     pub temporal_stability: bool,
 }
 
@@ -302,8 +303,8 @@ pub fn render_video_mp4_with_display(
     )
 }
 
-/// Whether the standard Metal movie can spend fewer new paths by borrowing
-/// raw radiance. This is independent of stabilizing the denoised output.
+/// Movie sample allocation and optional CPU display filtering.
+/// Metal preview mode can borrow raw radiance from earlier observations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoSampling {
     Full,
@@ -316,12 +317,21 @@ pub enum VideoSampling {
         seed: u32,
         glass_samples: u32,
     },
+    /// Filter each spatially denoised CPU frame with the immediately
+    /// preceding independent observation. Zero shutter only. Use `None`
+    /// for the ordinary seed sequence and zero for uniform sampling.
+    CpuReproject {
+        seed: Option<u32>,
+        glass_samples: u32,
+    },
 }
 
 impl VideoSampling {
     fn glass_samples(self) -> u32 {
         match self {
-            Self::CpuGlass(n) | Self::CpuSeeded { glass_samples: n, .. } => n,
+            Self::CpuGlass(n)
+            | Self::CpuSeeded { glass_samples: n, .. }
+            | Self::CpuReproject { glass_samples: n, .. } => n,
             _ => 0,
         }
     }
@@ -329,16 +339,47 @@ impl VideoSampling {
     fn seed(self) -> Option<u32> {
         match self {
             Self::CpuSeeded { seed, .. } => Some(seed),
+            Self::CpuReproject { seed, .. } => seed,
             _ => None,
         }
     }
 
     fn device(self, device: RenderDevice) -> RenderDevice {
-        if matches!(self, Self::CpuGlass(_) | Self::CpuSeeded { .. }) {
+        if matches!(
+            self,
+            Self::CpuGlass(_) | Self::CpuSeeded { .. } | Self::CpuReproject { .. }
+        ) {
             RenderDevice::Cpu
         } else {
             device
         }
+    }
+
+    /// Check the CPU temporal filter before producing any companion assets.
+    pub fn validate_filter(
+        self,
+        width: u32,
+        height: u32,
+        mode: VideoMode,
+        options: VideoOptions,
+        device: RenderDevice,
+    ) -> Result<(), String> {
+        if !matches!(self, Self::CpuReproject { .. }) {
+            return Ok(());
+        }
+        if device == RenderDevice::Gpu {
+            return Err("--temporal-filter requires CPU path tracing".into());
+        }
+        if !matches!(mode, VideoMode::PathTrace { denoise: true, .. }) || crate::pathtracer::denoise_disabled_by_env() {
+            return Err("--temporal-filter requires a denoised path-traced video".into());
+        }
+        if !options.temporal_stability || options.shutter != 0. {
+            return Err("--temporal-filter requires a zero shutter and cannot be combined with --no-temporal".into());
+        }
+        if width < 4 || height < 4 {
+            return Err("--temporal-filter requires a frame of at least 4x4".into());
+        }
+        Ok(())
     }
 
     fn reuse(self, setting: Option<&str>) -> bool {
@@ -367,6 +408,7 @@ pub fn render_video_mp4_with_sampling(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    sampling.validate_filter(width, height, mode, vopts, device)?;
     render_clip(
         scene,
         FrameSource {
@@ -462,6 +504,7 @@ pub fn render_timeline_mp4_with_sampling(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    sampling.validate_filter(width, height, mode, vopts, device)?;
     let VideoRange {
         frames: range,
         first_index,
@@ -580,8 +623,10 @@ fn render_clip(
     let is_gif = encoder::destination(width, height, out_path)?;
 
     let path_traced = matches!(mode, VideoMode::PathTrace { .. });
-    // Ray visibility lives in the still renderer's per-object material copies: such scenes render frame by frame.
+    let paired = matches!(sampling, VideoSampling::CpuReproject { .. });
+    // The explicit CPU filter also uses the still path tracer, including ray visibility.
     let stills = path_traced
+        && !paired
         && vopts.shutter <= 1e-4
         && (neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("still") || !scene.ray_visibility.is_empty());
     let temporal = cfg!(target_os = "macos")
@@ -739,6 +784,21 @@ fn render_clip(
             renderer.glass_samples = sampling.glass_samples();
             renderer.locked_seed = sampling.seed();
             renderer.prepare_cpu_movie(scene, frames);
+            if paired {
+                renderer.enable_cpu_reprojection();
+                if first_index > 0 {
+                    use std::borrow::Cow;
+                    let prior = eval_at.map_or_else(
+                        || Cow::Borrowed(&frames[0]),
+                        |eval| Cow::Owned(eval(frames[0].frame - 1.)),
+                    );
+                    let warm = renderer.trace_exposure(scene, prior.as_ref(), std::iter::empty(), first_index - 1);
+                    renderer.resolve_cpu_observation(warm);
+                    renderer.stats.frames_rendered -= 1;
+                    renderer.stats.cpu_frames -= 1;
+                    renderer.stats.cpu_preroll_frames = 1;
+                }
+            }
             // Auto also uses the CPU fallback if no incremental GPU session was created.
             let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
@@ -913,7 +973,7 @@ fn render_clip(
                         // step already applied the single display transform.
                         let poses = cpu_poses(fr, next_fr, eval_at, shutter, vopts.motion_steps as usize, samples);
                         renderer.trace_exposure(scene, fr, poses.map(std::borrow::Cow::Owned), sample_index)
-                    } else if pipeline {
+                    } else if pipeline || paired {
                         renderer.trace_frame(scene, fr, cam_end_owned.as_ref(), &subframes, sample_index)
                     } else {
                         PendingAnimFrame::Ready(renderer.render_frame(
@@ -953,6 +1013,7 @@ fn render_clip(
                     } else {
                         pending
                     };
+                    let pending = renderer.resolve_cpu_observation(pending);
                     if tx.send(pending).is_err() {
                         break;
                     }
@@ -965,7 +1026,7 @@ fn render_clip(
             anim_stats = renderer.stats;
             if let Ok((write_ms, temporal_ms, tone_ms)) = &res {
                 anim_stats.write_ms = *write_ms;
-                if pipeline {
+                if pipeline && !paired {
                     anim_stats.temporal_ms = *temporal_ms;
                     anim_stats.tone_ms = *tone_ms;
                 }
