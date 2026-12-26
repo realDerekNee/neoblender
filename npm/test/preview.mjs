@@ -124,6 +124,54 @@ for (const denoise of [false, true, 'guided']) {
   assert.throws(() => sliced.partialPixels, /freed/);
 }
 
+// A drag uses a small film, then switches back without loading the scene.
+const drag = scene.createPreview({ ...size, denoise: 'guided' });
+try {
+  const original = drag.camera;
+  const edit = p => {
+    p.setCamera({ position: [2, -3, 1], lens: 39.25 });
+    p.setFocus({ distance: 3.25, fstop: 0.7 });
+  };
+  edit(drag);
+  drag.advance();
+  drag.setDenoise(false);
+  drag.step(51);
+  assert.equal(drag.resize(size.width, size.height), false);
+  for (const bad of [0, -2, 1.5, '10', NaN, 2 ** 32]) {
+    assert.throws(() => drag.resize(bad, 20), RangeError);
+    assert.throws(() => drag.resize(20, bad), RangeError);
+  }
+  assert.throws(() => drag.resize(3, 7), /4x4/);
+  assert.throws(() => drag.resize(7000, 7000), /WASM32/);
+  assert.equal(drag.samples, 1);
+  assert.equal(drag.partialPixels, 51);
+  drag.setDenoise('guided');
+  for (const [width, height] of [[13, 9], [9, 13], [size.width, size.height]]) {
+    assert.equal(drag.resize(width, height), true);
+    assert.equal(drag.samples, 0);
+    assert.equal(drag.partialPixels, 0);
+    assert.throws(() => drag.rgba(), /advance/);
+    assert.throws(() => drag.focusDistance(width, 0), /bounds/);
+    const rebuilt = scene.createPreview({ width, height, frame: size.frame, denoise: 'guided' });
+    try {
+      edit(rebuilt);
+      assert.deepEqual(drag.camera, rebuilt.camera);
+      assert.equal(drag.step(8), width * height - 8);
+      drag.advance(2);
+      rebuilt.advance(2);
+      assert.deepEqual(drag.rgba(), rebuilt.rgba());
+      assert.deepEqual(drag.png(), rebuilt.png());
+    } finally {
+      rebuilt.free();
+    }
+  }
+  drag.setCamera(null);
+  assert.deepEqual(drag.camera, original);
+} finally {
+  drag.free();
+}
+assert.throws(() => drag.resize(4, 4), /freed/);
+
 // Compare a subframe to an independently authored, fixed lens. Changing
 // all three numbers must reach Studio (projection) and both tracer paths.
 const optics = new Scene();
@@ -267,5 +315,8 @@ scene.free();
 assert.throws(() => scene.createPreview(size), /freed/);
 assert.equal(snapshot.advance(2), 3);
 assert.deepEqual(snapshot.png(), expected);
+assert.equal(snapshot.resize(1, 1), true);
+assert.equal(snapshot.step(1), 0);
+assert.equal(snapshot.rgba().length, 4);
 snapshot.free();
 console.log('Preview snapshots, camera and focus changes, and progressive PNG comparisons passed');

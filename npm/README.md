@@ -465,6 +465,33 @@ and `partialPixels`. Finish a new pass before displaying it. Equivalent
 views return `false` and preserve the film. Invalid updates throw and
 leave the previous camera and samples intact.
 
+#### Changing preview resolution
+
+Use a small film while dragging and switch back for refinement. Resizing
+keeps the prepared geometry, camera, focus and denoising settings. With
+guides enabled, you can also defer filtering until the drag ends.
+
+```js
+frame.resize(160, 96);  // at drag start
+frame.setDenoise(false);
+orbit(frame, 0.1);
+frame.advance();
+const draft = frame.rgba();
+frame.resize(640, 384); // on release
+frame.setDenoise('guided');
+frame.advance(4);
+const refined = frame.rgba();
+```
+
+`resize(width, height)` returns `true` when the dimensions change. It
+reprojects the current camera for the new aspect ratio and resets both
+sample counters. Switching back starts a new film at that resolution.
+Auto-framing (`frame="all"`) stays fixed at the original pose. Identical
+dimensions return `false`. Invalid sizes throw. Both preserve progress.
+Previews with guides require at least 4 × 4 even with filtering switched
+off. Raw previews can shrink to 1 × 1. The film retains buffer capacity
+for reuse until `free()`.
+
 #### Click to focus
 
 Pass integer pixel coordinates in the preview's resolution, measured from

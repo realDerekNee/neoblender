@@ -997,6 +997,11 @@ impl Preview {
         self.inner.partial_pixels()
     }
 
+    /// Reproject this camera at a different resolution on the same prepared scene.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, JsError> {
+        self.inner.resize(width, height).map_err(|e| JsError::new(&e))
+    }
+
     /// Evaluated position, target and up triples, then lens and sensor width (mm).
     #[wasm_bindgen(getter)]
     pub fn camera(&self) -> Vec<f64> {

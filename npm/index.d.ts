@@ -107,6 +107,9 @@ export interface Preview {
   readonly samples: number;
   /** Number of pixels already sampled in an incomplete pass. Zero at a checkpoint. */
   readonly partialPixels: number;
+  /** Reproject the current camera without auto-framing. Returns true if the size
+   *  changed and all sample progress was reset. Films with guides need at least 4x4. */
+  resize(width: number, height: number): boolean;
   /** A detached copy of the current framing, initially the evaluated scene camera. */
   readonly camera: PreviewCamera;
   /** Edit any camera fields or pass null to restore the original framing. Keeps explicit
