@@ -94,6 +94,26 @@ pub struct BvhNode {
     pub tri_count: u32,
 }
 
+impl BvhNode {
+    const PLACEHOLDER: Self = Self {
+        aabb_min: [0.; 3],
+        left_or_first: 0,
+        aabb_max: [0.; 3],
+        tri_count: 0,
+    };
+
+    // The optional builder rounds each box outwards exactly once. Neither
+    // SAH nor the bounds of a parent include a child's rounding margin.
+    #[inline]
+    fn pad_core(&mut self) {
+        for a in 0..3 {
+            let e = 4. * f32::EPSILON * self.aabb_min[a].abs().max(self.aabb_max[a].abs()).max(0.001);
+            self.aabb_min[a] -= e;
+            self.aabb_max[a] += e;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RayHit {
     pub t: f32,
@@ -324,13 +344,7 @@ impl Bvh {
         // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
         // See THIRD_PARTY_NOTICES.md. A binary tree with n primitives has at
         // most 2n - 1 nodes. Share one arena across every parallel subtree.
-        let dummy = BvhNode {
-            aabb_min: [0.0; 3],
-            left_or_first: 0,
-            aabb_max: [0.0; 3],
-            tri_count: 0,
-        };
-        nodes.resize(n * 2 - 1, dummy);
+        nodes.resize(n * 2 - 1, BvhNode::PLACEHOLDER);
         let (root, rest) = nodes.split_first_mut().unwrap();
         let len = 1 + Self::subdivide::<CORE>(root, 0, prims, rest, 1, 0, threshold, plan);
         nodes.truncate(len);
@@ -371,13 +385,7 @@ impl Bvh {
         node.aabb_min = bmin;
         node.aabb_max = bmax;
         if CORE {
-            // Keep the optional builder's conservative rounding margin.
-            // Use unpadded bounds for SAH and leaf order.
-            for a in 0..3 {
-                let e = 4. * f32::EPSILON * bmin[a].abs().max(bmax[a].abs()).max(0.001);
-                node.aabb_min[a] -= e;
-                node.aabb_max[a] += e;
-            }
+            node.pad_core();
         }
 
         if count <= 2 {
