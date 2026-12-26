@@ -130,6 +130,57 @@ for (const denoise of [false, true, 'guided']) {
   assert.throws(() => sliced.partialPixels, /freed/);
 }
 
+// A drag uses a small film, then switches back without loading the scene.
+const drag = scene.createPreview({ ...size, denoise: 'guided' });
+try {
+  const original = drag.camera;
+  const edit = p => {
+    p.setCamera({ position: [2, -3, 1], lens: 39.25 });
+    p.setFocus({ distance: 3.25, fstop: 0.7 });
+  };
+  edit(drag);
+  drag.advance();
+  drag.setDenoise(false);
+  drag.step(51);
+  assert.equal(drag.resize(size.width, size.height), false);
+  for (const bad of [0, -2, 1.5, '10', NaN, 2 ** 32]) {
+    assert.throws(() => drag.resize(bad, 20), RangeError);
+    assert.throws(() => drag.resize(20, bad), RangeError);
+  }
+  assert.throws(() => drag.resize(3, 7), /4x4/);
+  assert.throws(() => drag.resize(7000, 7000), /WASM32/);
+  // 6660² fits eight RGB float planes but not the guide mask.
+  assert.throws(() => drag.resize(6660, 6660), /WASM32/);
+  assert.throws(() => scene.createPreview({ width: 6660, height: 6660, denoise: true }), /WASM32/);
+  assert.equal(drag.samples, 1);
+  assert.equal(drag.partialPixels, 51);
+  drag.setDenoise('guided');
+  for (const [width, height] of [[13, 9], [9, 13], [size.width, size.height]]) {
+    assert.equal(drag.resize(width, height), true);
+    assert.equal(drag.samples, 0);
+    assert.equal(drag.partialPixels, 0);
+    assert.throws(() => drag.rgba(), /advance/);
+    assert.throws(() => drag.focusDistance(width, 0), /bounds/);
+    const rebuilt = scene.createPreview({ width, height, frame: size.frame, denoise: 'guided' });
+    try {
+      edit(rebuilt);
+      assert.deepEqual(drag.camera, rebuilt.camera);
+      assert.equal(drag.step(8), width * height - 8);
+      drag.advance(2);
+      rebuilt.advance(2);
+      assert.deepEqual(drag.rgba(), rebuilt.rgba());
+      assert.deepEqual(drag.png(), rebuilt.png());
+    } finally {
+      rebuilt.free();
+    }
+  }
+  drag.setCamera(null);
+  assert.deepEqual(drag.camera, original);
+} finally {
+  drag.free();
+}
+assert.throws(() => drag.resize(4, 4), /freed/);
+
 // Compare a subframe to an independently authored, fixed lens. Changing
 // all three numbers must reach Studio (projection) and both tracer paths.
 const optics = new Scene();
@@ -151,6 +202,40 @@ try {
   at.advance(1);
   at.advance(3);
   assert.deepEqual(at.png(), target);
+
+  // The getter returns a copy of the evaluated camera. Neither the scene
+  // nor any subsequent material, geometry or time edits drive this film.
+  const original = { position: [0, -2, 0], target: [0, 0, 0], up: [0, 0, 1], lens: 52, sensorWidth: 36 };
+  assert.deepEqual(at.camera, original);
+  at.camera.position[0] = 3;
+  assert.deepEqual(at.camera, original);
+  optics.eval('part=sphere(.8) | mat("gold")', { frame: 16 });
+  optics.free();
+  at.step(45);
+  for (const invalid of [undefined, false, [], { frame: 1 }, { lens: 0 }, { sensorWidth: Infinity },
+    { lens: '35' }, { position: [1, 2] }, { up: [0, 0, 0] }, { target: [0, NaN, 0] },
+    { up: [0, 0, 1, 2] }, { position: [Number.MAX_VALUE, 0, 0] }, { lens: 16, position: original.target }]) {
+    assert.throws(() => at.setCamera(invalid));
+    assert.deepEqual(at.camera, original);
+  }
+  assert.equal(at.setCamera({ up: [0, 0, 2] }), false);
+  assert.equal(at.setCamera(null), false);
+  assert.equal(at.samples, 4);
+  assert.equal(at.partialPixels, 45);
+  assert.equal(at.setCamera({ position: Float32Array.of(1, -2, 0.25), target: [0, 0, 0.1], lens: 43.5 }), true);
+  assert.equal(at.samples, 0);
+  assert.equal(at.partialPixels, 0);
+  assert.throws(() => at.rgba(), /advance/);
+  const side = subject.replace('pos=(0,-2,0),target=(0,0,0)', 'pos=(1,-2,.25),target=(0,0,.1)');
+  fixed.eval(side + '43.5,dof_focus=1.125,dof_fstop=1.125)');
+  at.step(17);
+  at.advance(4);
+  assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
+  assert.equal(at.setCamera(null), true);
+  assert.deepEqual(at.camera, original);
+  at.advance(4);
+  assert.deepEqual(at.png(), target);
+  fixed.eval(subject + '52,dof_focus=1.125,dof_fstop=1.125)');
 
   const distance = at.focusDistance(32, 17);
   assert.ok(Math.abs(distance - 1.8) < 1e-5);
@@ -192,6 +277,13 @@ try {
   assert.equal(at.samples, 4);
   fixed.eval(subject + '52)');
   assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
+  // Doubling the sensor width on a pinhole has the same projection
+  // as halving the lens. This edit must preserve the pinhole override.
+  assert.equal(at.setCamera({ sensorWidth: 72 }), true);
+  assert.equal(at.camera.lens, 52);
+  fixed.eval(subject + '26)');
+  at.advance(4);
+  assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
 } finally {
   at?.free();
   fixed.free();
@@ -199,6 +291,8 @@ try {
 }
 assert.throws(() => at.focusDistance(0, 0), /freed/);
 assert.throws(() => at.setFocus(null), /freed/);
+assert.throws(() => at.camera, /freed/);
+assert.throws(() => at.setCamera(null), /freed/);
 
 // A masked texture can expose the sky. Picks use the snapshotted maps
 // even after the scene has been edited and freed.
@@ -230,5 +324,10 @@ scene.free();
 assert.throws(() => scene.createPreview(size), /freed/);
 assert.equal(snapshot.advance(2), 3);
 assert.deepEqual(snapshot.png(), expected);
+// Even a raw film cannot exceed the single-allocation limit.
+assert.throws(() => snapshot.resize(7800, 7800), /WASM32/);
+assert.equal(snapshot.resize(1, 1), true);
+assert.equal(snapshot.step(1), 0);
+assert.equal(snapshot.rgba().length, 4);
 snapshot.free();
-console.log('Preview snapshots, focus changes and progressive PNG comparisons passed');
+console.log('Preview snapshots, camera and focus changes, and progressive PNG comparisons passed');

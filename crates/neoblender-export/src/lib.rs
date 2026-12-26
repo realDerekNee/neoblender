@@ -1363,6 +1363,16 @@ endsolid tetra
         export_usda(&scene, &usda_path).expect("export_usda");
         let text = std::fs::read_to_string(&usda_path).unwrap();
 
+        assert_eq!(text, crate::usda::export_usda_string(&scene).unwrap());
+        let mut invalid = scene.clone();
+        invalid.cameras[0].target = invalid.cameras[0].position;
+        assert!(export_usda(&invalid, &usda_path).unwrap_err().contains("distinct"));
+        assert_eq!(std::fs::read_to_string(&usda_path).unwrap(), text);
+        invalid.cameras.clear();
+        invalid.meshes.get_mut("cube").unwrap().indices[0][0] = u32::MAX;
+        assert!(export_usda(&invalid, &usda_path).unwrap_err().contains("index"));
+        assert_eq!(std::fs::read_to_string(&usda_path).unwrap(), text);
+
         assert!(text.starts_with("#usda 1.0"));
         assert!(text.contains(r#"upAxis = "Z""#));
         assert!(text.contains("metersPerUnit = 0.01"));

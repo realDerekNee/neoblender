@@ -434,6 +434,7 @@ dependencies = [
  "jpeg-encoder",
  "libc",
  "libm",
+ "memchr",
  "neoblender-bridge",
  "neoblender-dsl",
  "neoblender-export",

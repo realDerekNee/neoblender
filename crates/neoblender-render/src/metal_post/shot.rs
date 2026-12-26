@@ -241,7 +241,7 @@ impl Plan {
             let last = offset + n == samples;
             let result = gpu
                 .trace_substep(
-                    &cam, None, win, offset, n, samples, seed, true, false, None, last, false, false, false, None,
+                    &cam, None, win, offset, n, samples, 0., seed, true, false, None, last, false, false, false, None,
                 )
                 .map_err(|error| {
                     format!(
@@ -605,7 +605,7 @@ impl Plan {
                     let inc = &mut actor.inc;
                     let upd = inc.update_frame(scene, frame);
                     let g = actor.gpu.as_mut().ok_or("shot actor needs a Metal scene")?;
-                    g.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                    g.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                     actor.stats.total_moved_tris += upd.moved_tris;
                     g
                 } else {

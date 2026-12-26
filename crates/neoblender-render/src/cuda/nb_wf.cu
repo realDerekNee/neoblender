@@ -157,6 +157,12 @@ extern "C" __global__ void wf_resolve() {
             n_done += 1.0f;
         }
     }
+    // One launch may contain only part of the interval. Keep n_done exact.
+    if (P.fwd[3] > 0.0f) {
+        const float weight = P.fwd[3];
+        sc *= weight; sa *= weight; sn *= weight; sh *= weight;
+        sum_lum2 *= weight; sum_depth *= weight;
+    }
     if (P.sample_start == 0u) {
         acc_c[idx] = f4(sc, sum_lum2);
         acc_a[idx] = f4(sa, n_done);

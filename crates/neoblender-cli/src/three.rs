@@ -5,7 +5,7 @@ use neoblender_ir::{
     AnimChannel, AnimTrack, Camera, Easing, Environment, Keyframe, Light, Material, Scene, SceneObject, Timeline,
     TriMesh,
 };
-use neoblender_render::{FilmBackground, PathTraceOptions, ViewTransform};
+use neoblender_render::{pathtracer::CameraSequence, PathTraceOptions, ViewTransform};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -16,6 +16,8 @@ use std::{
 
 #[derive(Deserialize)]
 struct Capture {
+    #[serde(default)]
+    format: String,
     fps: f64,
     width: u32,
     height: u32,
@@ -40,7 +42,7 @@ const FORMAT: &str = "neoblender-three-capture-v1";
 // Find the top-level discriminator even if the writer put it after
 // geometry. Serde skips unrecognised fields without allocating a tree
 // for every vertex, UV, material and frame.
-pub fn is_capture(input: &[u8]) -> Result<bool, String> {
+fn is_capture(input: &[u8]) -> Result<bool, String> {
     #[derive(Deserialize)]
     struct Header {
         #[serde(default)]
@@ -49,6 +51,50 @@ pub fn is_capture(input: &[u8]) -> Result<bool, String> {
     let header: Header = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     Ok(header.format.as_str() == Some(FORMAT))
 }
+
+/// Decode directly into the final type for the two common file layouts.
+/// Never use a byte match to *accept* a capture. A texture name or a
+/// nested extension can contain the same text. On ambiguity or error use
+/// the original header parser, including its duplicate-key diagnostics.
+enum Document {
+    Native(Box<Scene>),
+    Capture(Capture),
+}
+
+impl Document {
+    fn direct(input: &[u8]) -> Option<Self> {
+        if !input.trim_ascii_start().starts_with(b"{") {
+            return None;
+        }
+        if memchr::memmem::find(input, br#""format""#).is_some() {
+            let clip = serde_json::from_slice::<Capture>(input).ok()?;
+            return (clip.format == FORMAT).then_some(Self::Capture(clip));
+        }
+        // JSON also permits escaped letters in field names, e.g. for\u006dat.
+        if memchr::memmem::find(input, br"\u").is_some() {
+            return None;
+        }
+        serde_json::from_slice(input).ok().map(Self::Native)
+    }
+
+    fn read(input: &[u8], check: impl FnOnce(bool) -> Result<(), String>) -> Result<Self, String> {
+        let direct = Self::direct(input);
+        let captured = match &direct {
+            Some(doc) => matches!(doc, Self::Capture(_)),
+            None => is_capture(input)?,
+        };
+        check(captured)?;
+        match direct {
+            Some(Self::Capture(clip)) => clip.validate().map(Self::Capture),
+            Some(native) => Ok(native),
+            None if captured => Capture::decode(input).map(Self::Capture),
+            None => serde_json::from_slice(input)
+                .map(Self::Native)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
 fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("NEOBLENDER_THREE_HOME") {
         return PathBuf::from(dir);
@@ -128,13 +174,29 @@ fn camera_matches_world_up(camera: &Camera, world_up: [f64; 3]) -> bool {
     let reconstructed = right.cross(f).normalized();
     reconstructed.dot(Vec3::from_array(camera.up).normalized()) > 1.0 - 1e-8
 }
+
+fn same_lights(a: &[Light], b: &[Light]) -> bool {
+    // The sampling basis uses copysign on the light direction. A horizontal
+    // sun with -0.0 in Z can produce different rays from one with +0.0.
+    use neoblender_ir::LightKind;
+    let vectors = |light: &Light| {
+        let pair = match light.kind {
+            LightKind::Sun { direction, .. } => [direction, [0.; 3]],
+            LightKind::Point { position, .. } => [position, [0.; 3]],
+            LightKind::Area { position, target, .. } | LightKind::Spot { position, target, .. } => [position, target],
+        };
+        pair.map(|v| v.map(f64::to_bits))
+    };
+    a == b && a.iter().map(vectors).eq(b.iter().map(vectors))
+}
+
 impl Frame {
     fn into_scene(
         self,
         i: usize,
         fps: f64,
-        mut mesh: impl FnMut(&str) -> Option<TriMesh>,
-        mut material: impl FnMut(&str) -> Option<Material>,
+        meshes: &mut BTreeMap<String, TriMesh>,
+        materials: &mut BTreeMap<String, Material>,
     ) -> Result<Scene, String> {
         let mut s = Scene {
             objects: self.objects,
@@ -154,11 +216,15 @@ impl Frame {
         };
         for o in s.objects.values() {
             if !s.meshes.contains_key(&o.mesh_id) {
-                let m = mesh(&o.mesh_id).ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?;
+                let m = meshes
+                    .remove(&o.mesh_id)
+                    .ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?;
                 s.meshes.insert(o.mesh_id.clone(), m);
             }
             if !s.materials.contains_key(&o.material_id) {
-                let m = material(&o.material_id).ok_or_else(|| format!("unknown material {}", o.material_id))?;
+                let m = materials
+                    .remove(&o.material_id)
+                    .ok_or_else(|| format!("unknown material {}", o.material_id))?;
                 s.materials.insert(o.material_id.clone(), m);
             }
         }
@@ -166,13 +232,23 @@ impl Frame {
     }
 }
 
+/// Deciding whether a clip can use the timeline must leave the sampled
+/// path intact. Build tracks first, then move just the referenced geometry.
+struct RigidTimeline {
+    cameras: Vec<Camera>,
+    tracks: Vec<AnimTrack>,
+}
+
 impl Capture {
     fn decode(input: &[u8]) -> Result<Self, String> {
-        let mut b: Self = serde_json::from_slice(input).map_err(|e| format!("three capture IR: {e}"))?;
-        if b.frames.is_empty() || !b.fps.is_finite() || b.fps <= 0.0 || b.width == 0 || b.height == 0 {
+        let b: Self = serde_json::from_slice(input).map_err(|e| format!("three capture IR: {e}"))?;
+        b.validate()
+    }
+    fn validate(mut self) -> Result<Self, String> {
+        if self.frames.is_empty() || !self.fps.is_finite() || self.fps <= 0.0 || self.width == 0 || self.height == 0 {
             return Err("invalid capture duration or dimensions".into());
         }
-        for (id, m) in &mut b.meshes {
+        for (id, m) in &mut self.meshes {
             if m.positions.is_empty()
                 || m.indices.is_empty()
                 || m.indices.iter().flatten().any(|i| *i as usize >= m.positions.len())
@@ -186,35 +262,36 @@ impl Capture {
                 m.compute_box_uvs();
             }
         }
-        Ok(b)
+        Ok(self)
     }
-    fn scene(&self, i: usize) -> Result<Scene, String> {
-        self.frames[i].clone().into_scene(
-            i,
-            self.fps,
-            |id| self.meshes.get(id).cloned(),
-            |id| self.materials.get(id).cloned(),
-        )
-    }
-
-    // The final snapshot owns the capture, including all shared
-    // geometry. Move only referenced entries into the scene.
+    // The final snapshot consumes the capture, including all shared
+    // meshes. Unreferenced assets are discarded with the capture.
     fn into_scene(mut self, i: usize) -> Result<Scene, String> {
         self.frames
             .swap_remove(i)
-            .into_scene(i, self.fps, |id| self.meshes.remove(id), |id| self.materials.remove(id))
+            .into_scene(i, self.fps, &mut self.meshes, &mut self.materials)
     }
-    fn rigid(&self) -> Result<Option<Scene>, String> {
+
+    fn into_timeline(self, timeline: RigidTimeline) -> Result<Scene, String> {
+        let end_frame = self.frames.len() as u32 - 1;
+        let mut scene = self.into_scene(0)?;
+        scene.cameras = timeline.cameras;
+        scene.timeline.end_frame = end_frame;
+        scene.animations = timeline.tracks;
+        Ok(scene)
+    }
+
+    fn rigid(&self) -> Option<RigidTimeline> {
         let first = &self.frames[0];
         // Timeline targets are names. Never let overlapping identities
         // redirect a second camera's sampled values to the first one.
         let mut ids = std::collections::BTreeSet::new();
         if first.cameras.iter().any(|cam| !ids.insert(&cam.id)) {
-            return Ok(None);
+            return None;
         }
         for f in &self.frames {
             if f.objects.len() != first.objects.len()
-                || f.lights != first.lights
+                || !same_lights(&f.lights, &first.lights)
                 || f.environment != first.environment
                 || f.render != first.render
                 || f.cameras.len() != first.cameras.len()
@@ -243,14 +320,14 @@ impl Capture {
                     })
                 })
             {
-                return Ok(None);
+                return None;
             }
         }
-        let mut s = self.scene(0)?;
+        let mut cameras = first.cameras.clone();
         // A normal lookAt orbit has a changing camera-local up vector, but
         // can be represented exactly by one fixed world-up vector. Preserve
         // that animation instead of unnecessarily falling back to snapshots.
-        for (i, camera) in s.cameras.iter_mut().enumerate() {
+        for (i, camera) in cameras.iter_mut().enumerate() {
             // "main" is also a legacy position/target alias for the active camera.
             if i != 0
                 && camera.id == "main"
@@ -259,7 +336,7 @@ impl Capture {
                     .iter()
                     .any(|f| f.cameras[i].position != camera.position || f.cameras[i].target != camera.target)
             {
-                return Ok(None);
+                return None;
             }
             let ups_equal = self.frames.iter().all(|f| f.cameras[i].up == camera.up);
             if !ups_equal {
@@ -271,11 +348,10 @@ impl Capture {
                 {
                     camera.up = world_up;
                 } else {
-                    return Ok(None); // arbitrary camera roll remains exact per snapshot
+                    return None; // arbitrary camera roll remains exact per snapshot
                 }
             }
         }
-        s.timeline.end_frame = self.frames.len() as u32 - 1;
         let mut tracks = Vec::new();
         let mut add = |target: &str, channel: AnimChannel, vals: Vec<[f64; 3]>, easing: Easing| {
             if vals.windows(2).any(|p| p[0] != p[1]) {
@@ -351,10 +427,15 @@ impl Capture {
             optical(AnimChannel::CameraFocus, |cam| cam.dof_focus_dist);
             optical(AnimChannel::CameraFstop, |cam| cam.dof_fstop);
         }
-        s.animations = tracks;
-        Ok(Some(s))
+        Some(RigidTimeline { cameras, tracks })
     }
-    fn movie(&self, args: &[String], path: &str, span: &neoblender_render::video::VideoRange) -> Result<(), String> {
+    fn movie(
+        mut self,
+        args: &[String],
+        path: &str,
+        span: &neoblender_render::video::VideoRange,
+        selected: usize,
+    ) -> Result<Scene, String> {
         let first = *span.frames().start() as usize;
         let last = *span.frames().end() as usize;
         let count = last - first + 1;
@@ -400,31 +481,59 @@ impl Capture {
             )?;
         }
         let t = Instant::now();
-        let frames = (first..=last).map(|i| {
-            let f = &self.frames[i];
-            let scene = self.scene(i)?;
-            let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
-            let opts = PathTraceOptions {
-                width: w,
-                height: h,
-                samples,
-                view: ViewTransform::from_str_loose(
-                    opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
-                )
-                .unwrap_or_default(),
-                exposure: opt(args, &["--exposure"])
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(f.render.exposure),
-                denoise,
-                device,
-                seed,
-                glass_samples,
-                ..PathTraceOptions::default()
-            };
-            let (im, _) = FilmBackground::Scene.render(&scene, &ev, &opts)?;
-            Ok(im)
-        });
+        // Keep just the pose needed after encoding. Consume the other
+        // snapshots as we go, lending each frame its referenced assets.
+        let snapshot = self.frames[selected].clone();
+        let mut current: Option<CameraSequence> = None;
+        let opts = PathTraceOptions {
+            width: w,
+            height: h,
+            samples,
+            denoise,
+            device,
+            seed,
+            glass_samples,
+            ..PathTraceOptions::default()
+        };
+        let look = opt(args, &["--look", "--view-transform"]);
+        let exposure = opt(args, &["--exposure"]).and_then(|s| s.parse().ok());
+        let frames = self
+            .frames
+            .into_iter()
+            .enumerate()
+            .skip(first)
+            .take(count)
+            .map(|(i, mut f)| {
+                let view = ViewTransform::from_str_loose(look.unwrap_or(&f.render.look)).unwrap_or_default();
+                let ev = exposure.unwrap_or(f.render.exposure);
+                let cameras = std::mem::take(&mut f.cameras);
+                // The pool is immutable, so equal objects name equal assets.
+                // Animated lights can use the same CPU geometry while each
+                // view still gets its own optics, exposure and fresh film.
+                if let Some(sequence) = current.as_mut() {
+                    let stage = sequence.scene();
+                    if f.objects == stage.objects && f.environment == stage.environment {
+                        if !same_lights(&stage.lights, &f.lights) {
+                            sequence.set_lights(f.lights);
+                        }
+                        return Ok(sequence.try_render(i as f64, cameras, view, ev)?.0);
+                    }
+                }
+                if let Some(previous) = current.take() {
+                    let scene = previous.into_scene();
+                    self.meshes.extend(scene.meshes);
+                    self.materials.extend(scene.materials);
+                }
+                let scene = f.into_scene(i, self.fps, &mut self.meshes, &mut self.materials)?;
+                let sequence = current.insert(CameraSequence::new(scene, opts.clone()));
+                Ok(sequence.try_render(i as f64, cameras, view, ev)?.0)
+            });
         neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
+        if let Some(last) = current {
+            let scene = last.into_scene();
+            self.meshes.extend(scene.meshes);
+            self.materials.extend(scene.materials);
+        }
         super::traced_artifact(
             Path::new(path),
             "mp4",
@@ -442,17 +551,29 @@ impl Capture {
                 count as f64 / t.elapsed().as_secs_f64()
             );
         }
-        Ok(())
+        snapshot.into_scene(selected, self.fps, &mut self.meshes, &mut self.materials)
     }
 }
-pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
-    if args.last().is_some_and(|s| s == "--seed") || args.iter().filter(|s| *s == "--seed").count() > 1 {
-        return Err("--seed expects one unsigned 32-bit number".into());
-    }
-    if args.last().is_some_and(|s| s == "--glass-samples") {
-        return Err("--glass-samples requires a value".into());
-    }
-    let b = Capture::decode(&input)?;
+pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), String> {
+    let doc = Document::read(&input, |capture| {
+        super::destinations::scene(Some(path), args, None)?;
+        if capture {
+            if args.last().is_some_and(|s| s == "--seed") || args.iter().filter(|s| *s == "--seed").count() > 1 {
+                return Err("--seed expects one unsigned 32-bit number".into());
+            }
+            if args.last().is_some_and(|s| s == "--glass-samples") {
+                return Err("--glass-samples requires a value".into());
+            }
+        }
+        Ok(())
+    })?;
+    let b = match doc {
+        Document::Native(scene) => {
+            drop(input);
+            return super::cmd_eval_scene(args, Some(*scene), None);
+        }
+        Document::Capture(b) => b,
+    };
     // Only baking a sampled Blender file needs the original capture.
     let blend = args.windows(2).any(|pair| match pair[0].as_str() {
         "--out" | "-o" => pair[1].ends_with(".blend"),
@@ -468,7 +589,7 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         "--to" => pair[1] == "glb",
         _ => false,
     });
-    let raw = blend.then_some(input);
+    let mut raw = blend.then_some(input);
     let i = frame_index(args, b.frames.len())?;
     let f = &b.frames[i];
     let mut rest = vec![
@@ -493,8 +614,8 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     )?;
     // A still needs the requested snapshot only. Building a timeline
     // here used to copy all the meshes twice just to discard the tracks.
-    let mut rigid = if movie.is_some() || animated_export || blend {
-        b.rigid()?
+    let rigid = if movie.is_some() || animated_export || blend {
+        b.rigid()
     } else {
         None
     };
@@ -528,19 +649,28 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     }
     let contact = super::requests::contact_arg(args)?;
     let transparent = args.iter().any(|a| a == "--transparent");
-    if transparent || contact.is_some() {
-        let mut device = opt(args, &["--device"])
-            .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
-            .transpose()?
-            .unwrap_or_default();
-        super::requests::film_background(
-            transparent,
-            contact,
-            opt(args, &["--pathtrace", "--pt"]).is_some()
-                && opt(args, &["--lightmix"]).is_none()
-                && !args.iter().any(|a| a == "--revert"),
-            &mut device,
-        )?;
+    let revert = args.iter().any(|a| a == "--revert");
+    let mut device = opt(args, &["--device"])
+        .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
+        .transpose()?
+        .unwrap_or_default();
+    super::requests::film_background(
+        transparent,
+        contact,
+        opt(args, &["--pathtrace", "--pt"]).is_some() && opt(args, &["--lightmix"]).is_none() && !revert,
+        &mut device,
+    )?;
+    // Capture movies and Blender files are written before cmd_eval_scene
+    // gets the selected still. Both movie paths check the device themselves.
+    if (blend || movie.is_some()) && !revert && opt(args, &["--region"]).is_some() {
+        neoblender_render::region::validate_region_effects()?;
+    }
+    if blend
+        && movie.is_none()
+        && !revert
+        && opt(args, &["--pathtrace", "--pt", "--lights", "--lightmix", "--shots"]).is_some()
+    {
+        super::requests::check_still_device(device)?;
     }
     if args
         .iter()
@@ -578,12 +708,20 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
     }
     let has_movie = movie.is_some();
-    if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
-        if let Some(scene) = if animated_export || blend {
-            rigid.clone()
-        } else {
-            rigid.take()
-        } {
+    let target = opt(args, &["--mp4"]).zip(movie);
+    let (width, height) = (b.width, b.height);
+    let animated = rigid.is_some();
+    let mut snapshot = None;
+    let mut scene = if let Some(timeline) = rigid {
+        // A companion still without an animated export uses the exact
+        // sampled pose (including its original up vector and frame range).
+        // Only the pose needs to survive the movie, never a second mesh pool.
+        raw = None;
+        if !animated_export {
+            snapshot = Some(b.frames[i].clone());
+        }
+        let mut scene = b.into_timeline(timeline)?;
+        if let Some((mp4, span)) = target {
             let mut movie_args = rest.clone();
             movie_args.extend(["--mp4".into(), mp4.into(), "--mp4-pathtrace".into()]);
             if args.iter().any(|arg| arg == "--mp4-range") {
@@ -619,11 +757,14 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
                     movie_args.push(flag.into());
                 }
             }
-            super::cmd_eval_scene(&movie_args, Some(scene), None)?;
-        } else {
-            b.movie(args, mp4, &span)?;
+            scene = super::eval_returning_scene(&movie_args, Some(scene), None)?;
         }
-    }
+        scene
+    } else if let Some((mp4, span)) = target {
+        b.movie(args, mp4, &span, i)?
+    } else {
+        b.into_scene(i)?
+    };
     // The movie was rendered above. Preserve its optional budget for
     // a simultaneous still, but do not pass a lone flag to the exporter.
     let movie_only =
@@ -654,23 +795,22 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     // For a baked dynamic capture, glTF cannot represent arbitrary frame-wise
     // topology/visibility. A GLB is explicitly a frame export; the full bundle
     // is retained for MP4 or Blender.
+    let rigid = animated.then_some(&scene);
     let out = opt(&rest, &["--out", "-o"]).map(str::to_owned);
     if let Some(p) = out.filter(|p| p.ends_with(".blend")) {
-        write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
+        write_blend(raw.as_deref(), rigid, Path::new(&p), width, height)?;
         rest = strip_out(rest, &p);
     }
     if let Some(p) = opt(&rest, &["--blend"]).map(str::to_owned) {
-        write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
+        write_blend(raw.as_deref(), rigid, Path::new(&p), width, height)?;
         rest = strip_pair(rest, "--blend", &p);
     }
     if rigid.is_none() && animated_export {
         eprintln!("three: incompatible sampled scene changes; GLB/USD exports selected frame only (capture contains all frames)");
     }
-    // Preserve all tracks in rigid GLB/USD exports, or consume the selected snapshot.
-    let scene = match rigid.filter(|_| animated_export) {
-        Some(r) => r,
-        None => b.into_scene(i)?,
-    };
+    if let Some(frame) = snapshot {
+        scene = frame.into_scene(i, scene.timeline.fps, &mut scene.meshes, &mut scene.materials)?;
+    }
     super::cmd_eval_scene(&rest, Some(scene), None)
 }
 fn strip_out(args: Vec<String>, p: &str) -> Vec<String> {
@@ -743,15 +883,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 b.exec_bpy(&format!("import bpy\nbpy.ops.wm.open_mainfile(filepath={src}, use_scripts=False)\nbpy.ops.export_scene.gltf(filepath={dst}, export_format='GLB', export_cameras=True, export_lights=True, export_animations=True, export_import_convert_lighting_mode='COMPAT')"), None)?;
             } else {
                 let input = std::fs::read(source).map_err(|e| e.to_string())?;
-                let scene = if is_capture(&input)? {
-                    let b = Capture::decode(&input)?;
-                    let i = frame_index(args, b.frames.len())?;
-                    match b.rigid()? {
-                        Some(scene) => scene,
-                        None => b.into_scene(i)?,
+                let scene = match Document::read(&input, |_| Ok(()))? {
+                    Document::Native(scene) => *scene,
+                    Document::Capture(b) => {
+                        let i = frame_index(args, b.frames.len())?;
+                        match b.rigid() {
+                            Some(timeline) => b.into_timeline(timeline)?,
+                            None => b.into_scene(i)?,
+                        }
                     }
-                } else {
-                    serde_json::from_slice(&input).map_err(|e| e.to_string())?
                 };
                 drop(input);
                 neoblender_export::export_glb(&scene, &glb)?;
@@ -825,6 +965,7 @@ mod tests {
             })
             .collect();
         Capture {
+            format: FORMAT.into(),
             fps: 24.,
             width: 90,
             height: 60,
@@ -837,10 +978,12 @@ mod tests {
     #[test]
     fn zoom_and_focus_preserve_every_camera_and_interpolate_subframes() {
         let clip = zoom_capture();
-        let scene = clip.rigid().unwrap().unwrap();
+        let expected = clip.frames.clone();
+        let timeline = clip.rigid().unwrap();
+        let scene = clip.into_timeline(timeline).unwrap();
         assert_eq!(scene.timeline.end_frame, 2);
         assert_eq!(scene.animations.len(), 5);
-        for (i, f) in clip.frames.iter().enumerate() {
+        for (i, f) in expected.iter().enumerate() {
             let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
             for camera in &f.cameras {
                 let result = neoblender_kernel::camera_at(&scene, &ev, Some(&camera.id)).unwrap();
@@ -869,13 +1012,35 @@ mod tests {
             c.position = [4., -4., 3.];
             c.dof_fstop = Some(2.);
         }
-        let scene = clip.rigid().unwrap().unwrap();
+        let timeline = clip.rigid().unwrap();
+        let scene = clip.into_timeline(timeline).unwrap();
         assert_eq!(scene.animations.len(), 1);
         assert_eq!(scene.animations[0].channel, AnimChannel::CameraFocus);
         let ev = neoblender_kernel::evaluate_frame(&scene, 2.);
         assert_eq!(ev.camera_optics.focus_distance, Some(6.));
         assert!(ev.camera_optics.fstop.is_none());
         assert!(ev.camera_optics.lens_mm.is_none());
+    }
+
+    #[test]
+    fn sampled_lights_preserve_the_sign_of_horizontal_sun_directions() {
+        let mut clip = zoom_capture();
+        for frame in &mut clip.frames {
+            frame.lights.push(Light {
+                id: "sun".into(),
+                kind: neoblender_ir::LightKind::Sun {
+                    direction: [0., 1., 0.],
+                    angle_deg: 3.,
+                },
+                energy: 2.,
+                color: [1.; 3],
+            });
+        }
+        assert!(clip.rigid().is_some());
+        if let neoblender_ir::LightKind::Sun { direction, .. } = &mut clip.frames[1].lights[0].kind {
+            direction[2] = -0.;
+        }
+        assert!(clip.rigid().is_none());
     }
 
     #[test]
@@ -893,16 +1058,16 @@ mod tests {
         for change in changes {
             let mut clip = zoom_capture();
             change(&mut clip.frames[1].cameras[0]);
-            assert!(clip.rigid().unwrap().is_none());
+            assert!(clip.rigid().is_none());
         }
         let mut clip = zoom_capture();
         clip.frames[1].cameras[1].target = [0.; 3];
-        assert!(clip.rigid().unwrap().is_none());
+        assert!(clip.rigid().is_none());
         let mut clip = zoom_capture();
         for frame in &mut clip.frames {
             frame.cameras[0].id = "main".into();
         }
-        assert!(clip.rigid().unwrap().is_none());
+        assert!(clip.rigid().is_none());
     }
 
     #[test]
@@ -916,6 +1081,37 @@ mod tests {
         assert!(is_capture(br#"{"format":"a","format":"b"}"#).is_err());
         assert!(is_capture(br#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
         assert!(is_capture(br#"{} []"#).is_err());
+    }
+
+    #[test]
+    fn typed_decode_checks_the_discriminator_and_payload_regardless_of_field_order() {
+        let native = serde_json::to_string(&Scene::default()).unwrap();
+        assert!(matches!(Document::direct(native.as_bytes()), Some(Document::Native(_))));
+        let read = |s: &str| Document::read(s.as_bytes(), |_| Ok(()));
+        let head = r#"{"fps":24,"width":800,"height":600,"meshes":{},"materials":{},"frames":[]"#;
+        let tagged = format!(r#"{head},"format":"{FORMAT}"}}"#);
+        assert!(matches!(
+            Document::direct(tagged.as_bytes()),
+            Some(Document::Capture(_))
+        ));
+        for text in [tagged.clone(), tagged.replace("format", r"for\u006dat")] {
+            assert!(matches!(read(&text), Err(msg) if msg.contains("duration or dimensions")));
+            // Keep output preflight ahead of semantic validation.
+            assert!(matches!(
+                Document::read(text.as_bytes(), |capture| {
+                    assert!(capture);
+                    Err("destination conflict".into())
+                }),
+                Err(msg) if msg == "destination conflict"
+            ));
+        }
+        let prefix = &native[..native.len() - 1];
+        let extra = format!(r#"{prefix},"nested":{{"format":"{FORMAT}"}}}}"#);
+        assert!(matches!(read(&extra), Ok(Document::Native(_))));
+        let dup = format!(r#"{prefix},"format":null,"for\u006dat":"{FORMAT}"}}"#);
+        assert!(matches!(read(&dup), Err(msg) if msg.contains("duplicate field")));
+        assert!(read(&(tagged + "[]")).is_err());
+        assert!(read(r#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
     }
 
     #[test]
@@ -944,16 +1140,39 @@ mod tests {
         let id = &objs.values().next().unwrap().mesh_id;
         let original = b.meshes[id].positions.as_ptr();
         b.meshes.insert("extra".into(), b.meshes[id].clone());
-        assert!(b.rigid().unwrap().is_none());
-        let expected = b.scene(1).unwrap();
+        assert!(b.rigid().is_none());
+        let loan = b.frames[1]
+            .clone()
+            .into_scene(1, b.fps, &mut b.meshes, &mut b.materials)
+            .unwrap();
+        assert_eq!(loan.meshes[id].positions.as_ptr(), original);
+        assert_eq!(loan.meshes.len(), 1);
+        assert_eq!(b.meshes.len(), 1);
+        let expected = serde_json::to_vec(&loan).unwrap();
+        b.meshes.extend(loan.meshes);
+        b.materials.extend(loan.materials);
         let selected = b.into_scene(1).unwrap();
         assert_eq!(selected.meshes[id].positions.as_ptr(), original);
         assert_eq!(selected.meshes.len(), 1);
         assert_eq!(selected.objects.len(), 2);
         assert_eq!(selected.timeline.start_frame, 1);
-        assert_eq!(
-            serde_json::to_vec(&selected).unwrap(),
-            serde_json::to_vec(&expected).unwrap()
-        );
+        assert_eq!(serde_json::to_vec(&selected).unwrap(), expected);
+
+        let mut clip = Capture::decode(&bytes).unwrap();
+        clip.frames[0].objects = objs.clone();
+        clip.frames[1]
+            .objects
+            .get_mut("duplicate")
+            .unwrap()
+            .transform
+            .translation[1] += 0.5;
+        let original = clip.meshes[id].positions.as_ptr();
+        clip.meshes.insert("unused".into(), clip.meshes[id].clone());
+        let timeline = clip.rigid().unwrap();
+        let scene = clip.into_timeline(timeline).unwrap();
+        assert_eq!(scene.meshes.len(), 1);
+        assert_eq!(scene.meshes[id].positions.as_ptr(), original);
+        assert_eq!(scene.animations.len(), 1);
+        assert_eq!(scene.timeline.end_frame, 1);
     }
 }

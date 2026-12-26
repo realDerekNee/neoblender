@@ -1,4 +1,4 @@
-//! Bounded batches for the line-oriented OBJ and 3MF encoders.
+//! Bounded batches for the OBJ, 3MF and USDA encoders.
 use std::io::Write;
 
 const BLOCK: usize = 128 * 1024;
@@ -21,15 +21,38 @@ impl<W: Write> Rows<W> {
     #[inline]
     pub fn row(&mut self) -> std::io::Result<&mut Vec<u8>> {
         if self.pending.len() >= BLOCK {
-            self.dst.write_all(&self.pending)?;
-            self.pending.clear();
+            self.drain_pending()?;
         }
         Ok(&mut self.pending)
     }
 
-    pub fn finish(mut self) -> std::io::Result<W> {
+    fn drain_pending(&mut self) -> std::io::Result<()> {
         self.dst.write_all(&self.pending)?;
+        self.pending.clear();
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> std::io::Result<W> {
+        self.drain_pending()?;
         Ok(self.dst)
+    }
+}
+
+// Interleave ordinary headers and attributes with hot loops that format
+// numbers directly into row(). Bypass the buffer for large source blocks.
+impl<W: Write> Write for Rows<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() >= BLOCK {
+            self.drain_pending()?;
+            return self.dst.write(bytes);
+        }
+        self.row()?.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.drain_pending()?;
+        self.dst.flush()
     }
 }
 
