@@ -33,7 +33,7 @@ def difference(a, b):
 def movie_args(name, frames, steps, spp, size):
     flags = [] if name == "weight" else ["--seed", "3"]
     if steps:
-        flags.extend(["--shutter", "1", "--motion-steps", str(steps)])
+        flags.extend(["--shutter", "0.5" if name == "visibility" else "1", "--motion-steps", str(steps)])
     return ["eval", name + ".nb", "--device", "gpu", "--mp4-pathtrace", "--mp4-range", frames,
             "--mp4", name + ".mp4", *flags, "-W", str(size[0]), "-H", str(size[1]), "-s", str(spp),
             "--no-denoise", "--json"]
@@ -152,7 +152,15 @@ def movie(args, report, ticket, tag, name, steps, spp, size=(96, 64), interval="
     folder = args.out / tag
     folder.mkdir()
     src = folder / (name + ".nb")
-    if name == "midcut":
+    if name == "visibility":
+        text = (args.inputs / "shutter-hidden.nb").read_text()
+        check(text.count('mat("matte_white")') == 1 and text.count("emissive_cyan") == 1
+              and text.count('ray_visibility("cover",camera=false)') == 1, "wrong animation input")
+        lines = [line for line in text.splitlines()
+                 if not (tag != "hidden" and line.startswith("ray_visibility("))
+                 and not (tag == "wall" and line.startswith("cover="))]
+        src.write_text("\n".join(lines) + "\n")
+    elif name == "midcut":
         step = (args.inputs / "step.nb").read_text()
         check(step.count("0..1") == 1, "unexpected step interval")
         src.write_text(step.replace("0..1", "0..0.5"))
@@ -288,6 +296,11 @@ def run(args, report):
         elif args.scene == "dump":
             frame = movie(args, report, ticket, "1-dump", "zoom", 1, 16)
             report["comparison"] = {f"vs_{key}": difference(frame, ref) for key, ref in control.items()}
+        elif args.scene == "visibility":
+            wall, hidden, visible = (movie(args, report, ticket, tag, "visibility", 1, 4, (32, 24))
+                                     for tag in ("wall", "hidden", "visible"))
+            report["comparison"] = dict(hidden_wall=difference(hidden, wall),
+                                        visible_wall=difference(visible, wall))
         elif args.scene == "follow-cut":
             one, two, four = (movie(args, report, ticket, f"{s}-follow-cut", "follow-cut", s, 16)
                               for s in (1, 2, 4))
@@ -319,7 +332,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("artifacts", "inputs", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
-    parser.add_argument("--scene", choices=("lens", "dump", "midcut", "follow-cut", "weight", "area", "instanced", "instanced-rest"), required=True)
+    parser.add_argument("--scene", choices=("lens", "dump", "midcut", "follow-cut", "visibility", "weight", "area", "instanced", "instanced-rest"), required=True)
     args = parser.parse_args()
     check(all(p.is_absolute() for p in (args.artifacts, args.inputs, args.out)), "use absolute paths")
     check_space(args.out.parent)

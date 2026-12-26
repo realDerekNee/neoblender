@@ -132,6 +132,19 @@ class Tests(unittest.TestCase):
         follow = self.simulate("follow-cut")
         self.assertEqual(set(follow["comparison"]), {"one_two", "one_four", "two_four"})
 
+    def test_movie_visibility_controls_share_one_wall(self):
+        (self.root / "shutter-hidden.nb").write_text('wall=box(1,1,1)|mat("emissive_cyan")\n'
+            'cover=box(1,1,1)|mat("matte_white")\nray_visibility("cover",camera=false)\n')
+        r = self.simulate("visibility")
+        self.assertEqual(self.seen, ["wall","hidden","visible"])
+        for tag in self.seen:
+            args = r["rows"][tag]["argv"]
+            self.assertEqual(args[args.index("--shutter")+1], "0.5")
+            src = (self.root / "visibility" / tag / "visibility.nb").read_text()
+            self.assertIn("emissive_cyan", src)
+            self.assertEqual("cover=" in src, tag != "wall")
+            self.assertEqual("ray_visibility(" in src, tag == "hidden")
+
     def test_mirror_success_flag_does_not_hide_warnings(self):
         ok = DEVICE + 'RESULT {"archive":{"fallback":false}}\n' + COUNTS
         lens.check_log(ok, False)
