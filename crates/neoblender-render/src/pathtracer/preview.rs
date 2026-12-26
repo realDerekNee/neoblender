@@ -605,6 +605,7 @@ impl CpuPreview {
             defocus::prepare(
                 self.cam.w as usize,
                 self.samples(),
+                self.filter == PreviewFilter::Guided,
                 &self.lens.radius,
                 &mut hdr,
                 &mut albedo,

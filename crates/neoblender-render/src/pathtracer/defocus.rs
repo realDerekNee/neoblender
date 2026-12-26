@@ -109,7 +109,7 @@ impl Record for Band<'_> {
 // Pilot (5), joint pass (9) and a final one-pixel symmetric pair.
 // The same dependency radius applies in x and y, including a crop.
 pub(crate) const SUPPORT: u32 = 15;
-pub(crate) const REVISION: u32 = 2;
+pub(crate) const REVISION: u32 = 3;
 type Rgb = [f32; 3];
 
 #[derive(Clone, Copy)]
@@ -122,6 +122,17 @@ struct Kernel {
 }
 
 impl Kernel {
+    fn joint(code: usize, noise: f32, guided: bool) -> Self {
+        let mut kernel = Self::new(code, noise, true);
+        if guided {
+            // Only the guided path reconstructs structure after the wavelet
+            // passes. Preserve the distinct normals it needs in small pupils.
+            let r = code.abs_diff(127) as f32 / 8.;
+            kernel.guide_scale = 1. + 5. * ((r - 1.75) / 0.75).clamp(0., 1.) * ((5.5 - r) * 0.5).clamp(0., 1.);
+        }
+        kernel
+    }
+
     fn new(code: usize, noise: f32, joint: bool) -> Self {
         let r = if code == 255 {
             0.
@@ -286,6 +297,7 @@ impl Filter<'_> {
 pub(super) fn prepare(
     width: usize,
     spp: u32,
+    guided: bool,
     radius: &[u8],
     color: &mut [Rgb],
     albedo: &mut [Rgb],
@@ -322,7 +334,7 @@ pub(super) fn prepare(
             filter.apply::<false>(data, &mut scratch, &[], &[]);
         }
     }
-    filter.kernels = std::array::from_fn(|i| Kernel::new(i, noise, true));
+    filter.kernels = std::array::from_fn(|i| Kernel::joint(i, noise, guided));
     if streamed {
         joint::apply(&filter, color, albedo, normal);
     } else {
@@ -397,7 +409,7 @@ mod tests {
             }
         }
         let data = [c.clone(), a.clone(), normal.clone()];
-        prepare(w, 16, &r, &mut c, &mut a, &mut normal);
+        prepare(w, 16, true, &r, &mut c, &mut a, &mut normal);
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
@@ -471,7 +483,7 @@ mod tests {
         let crop: Vec<_> = (0..43 * 39).map(|i| r[rect(i)]).collect();
         for (data, width, radius) in [(&mut big, w, &r), (&mut small, 43, &crop)] {
             let [c, a, n] = data;
-            prepare(width, 4, radius, c, a, n);
+            prepare(width, 4, true, radius, c, a, n);
         }
         for y in pad..39 - pad {
             for x in pad..43 - pad {

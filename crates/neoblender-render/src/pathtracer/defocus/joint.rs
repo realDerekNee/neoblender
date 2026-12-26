@@ -135,23 +135,25 @@ mod tests {
             for n in normal.iter_mut().step_by(3) {
                 *n = [0.3, -0.1, 0.8];
             }
-            for precision in [0.64, 1., 3., 25.] {
-                let filter = Filter {
-                    width: w,
-                    radius: &radii,
-                    precision,
-                    kernels: std::array::from_fn(|i| Kernel::new(i, 1., true)),
-                };
-                let mut old = color.clone();
-                let mut new = color.clone();
-                filter.apply::<true>(&mut old, &mut vec![[0.; 3]; len], &albedo, &normal);
-                apply(&filter, &mut new, &albedo, &normal);
-                for (i, (a, b)) in old.iter().zip(new).enumerate() {
-                    assert_eq!(
-                        a.map(f32::to_bits),
-                        b.map(f32::to_bits),
-                        "{w}x{h} index {i} precision {precision}"
-                    );
+            for guided in [false, true] {
+                for precision in [0.64, 1., 3., 25.] {
+                    let filter = Filter {
+                        width: w,
+                        radius: &radii,
+                        precision,
+                        kernels: std::array::from_fn(|i| Kernel::joint(i, 1., guided)),
+                    };
+                    let mut old = color.clone();
+                    let mut new = color.clone();
+                    filter.apply::<true>(&mut old, &mut vec![[0.; 3]; len], &albedo, &normal);
+                    apply(&filter, &mut new, &albedo, &normal);
+                    for (i, (a, b)) in old.iter().zip(new).enumerate() {
+                        assert_eq!(
+                            a.map(f32::to_bits),
+                            b.map(f32::to_bits),
+                            "{w}x{h} index {i} precision {precision}, guided {guided}"
+                        );
+                    }
                 }
             }
         }

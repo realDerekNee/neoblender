@@ -7609,7 +7609,15 @@ fn finish_hdr(
                     cpu_shutter::coverage::prepare(wu, spp, &aperture, shutter, color.to_mut(), &albedo, &normal);
                 }
                 if !aperture.is_empty() {
-                    defocus::prepare(wu, spp, &aperture, color.to_mut(), albedo.to_mut(), normal.to_mut());
+                    defocus::prepare(
+                        wu,
+                        spp,
+                        choice == Denoiser::Guided,
+                        &aperture,
+                        color.to_mut(),
+                        albedo.to_mut(),
+                        normal.to_mut(),
+                    );
                     radius = aperture;
                 }
             }
