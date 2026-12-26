@@ -296,9 +296,7 @@ struct Net {
     wbuf: Buffer,
     bbuf: Buffer,
     plans: Mutex<Vec<Plan>>,
-    // The animation queue and its plans never share writable buffers with
-    // still/CPU denoise. This permits independent trace and NN submissions.
-    anim_queue: OnceLock<Result<Retained<Queue>, String>>,
+    // Animation plans never share writable buffers with still/CPU denoise.
     anim_plans: Mutex<Vec<Plan>>,
     tm: usize,
     nsg: usize,
@@ -481,7 +479,6 @@ fn init() -> Result<Net, String> {
         wbuf,
         bbuf,
         plans: Mutex::new(Vec::new()),
-        anim_queue: OnceLock::new(),
         anim_plans: Mutex::new(Vec::new()),
         tm,
         nsg,
@@ -1006,6 +1003,16 @@ impl Pending {
     }
 }
 
+/// Check before allocating the animation plan or issuing any trace work.
+pub(crate) fn check_animation_size(w: usize, h: usize) -> Result<(), String> {
+    if w.saturating_mul(h) > MAX_PIXELS {
+        return Err(format!(
+            "animation denoiser image exceeds limit: {w}x{h}, maximum {MAX_PIXELS} pixels"
+        ));
+    }
+    Ok(())
+}
+
 /// Separate queue submission for an animation frame whose accumulation
 /// buffers are owned by the caller until this work completes. Wait explicitly
 /// for the producer's event; there is no CPU-side fence or shared activation.
@@ -1015,23 +1022,13 @@ pub(crate) fn submit_animation(
     inputs: &Inputs,
     dependency: Option<(&ProtocolObject<dyn MTLEvent>, u64)>,
 ) -> Result<AnimPending, String> {
+    check_animation_size(w, h)?;
     let net = net()?;
-    if w * h > MAX_PIXELS {
-        return Err("animation denoiser image exceeds limit".into());
-    }
     // Detailed per-dispatch diagnostics intentionally use the original queue.
     if neoblender_ir::envvar::var_os("NN_PROFILE").is_some() {
         return Err("animation overlap disabled during NN_PROFILE".into());
     }
-    let queue = if dependency.is_some() {
-        &**net
-            .anim_queue
-            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
-            .as_ref()
-            .map_err(|e| e.clone())?
-    } else {
-        net.queue
-    };
+    let queue = crate::metal_pt::animation_queue(dependency.is_some())?;
     let mut plan = {
         let mut cache = net.anim_plans.lock().map_err(|_| "animation plan lock")?;
         if let Some(i) = cache.iter().position(|p| p.w == w && p.h == h) {
@@ -1068,22 +1065,12 @@ pub(crate) fn submit_animation_post<F>(
 where
     F: FnOnce(&CmdBuf, &Buffer) -> Result<(), String>,
 {
+    check_animation_size(w, h)?;
     let net = net()?;
-    if w * h > MAX_PIXELS {
-        return Err("animation denoiser image exceeds limit".into());
-    }
     if neoblender_ir::envvar::var_os("NN_PROFILE").is_some() {
         return Err("animation overlap disabled during NN_PROFILE".into());
     }
-    let queue = if dependency.is_some() {
-        &**net
-            .anim_queue
-            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
-            .as_ref()
-            .map_err(|e| e.clone())?
-    } else {
-        net.queue
-    };
+    let queue = crate::metal_pt::animation_queue(dependency.is_some())?;
     let mut plan = {
         let mut cache = net.anim_plans.lock().map_err(|_| "animation plan lock")?;
         if let Some(i) = cache.iter().position(|p| p.w == w && p.h == h) {
@@ -1107,20 +1094,6 @@ where
         n: w * h,
         separate_queue: dependency.is_some(),
     })
-}
-
-/// Acquire the animation queue (separate when `separate_queue` is true) for post-only frames (`!denoise`).
-pub(crate) fn animation_queue(separate_queue: bool) -> Result<&'static Queue, String> {
-    let net = net()?;
-    if separate_queue {
-        net.anim_queue
-            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
-            .as_ref()
-            .map(|q| &**q)
-            .map_err(|e| e.clone())
-    } else {
-        Ok(net.queue)
-    }
 }
 
 /// Owns a denoiser plan until its GPU use and CPU readback are over, so the
@@ -1179,6 +1152,14 @@ impl Drop for AnimPending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animation_limit_applies_to_pixels_not_either_axis() {
+        assert!(check_animation_size(4320, 1080).is_ok());
+        assert!(check_animation_size(2160, 2160).is_ok());
+        assert!(check_animation_size(2160, 2161).is_err());
+        assert!(check_animation_size(usize::MAX, 2).is_err());
+    }
 
     #[test]
     fn half_roundtrip() {

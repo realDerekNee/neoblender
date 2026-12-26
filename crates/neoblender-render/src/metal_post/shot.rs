@@ -603,7 +603,7 @@ impl Plan {
                 let start = Instant::now();
                 let tracer = if let Some(actor) = moving.as_mut() {
                     let inc = &mut actor.inc;
-                    let upd = inc.update_frame(scene, frame);
+                    let upd = inc.update_for_refit(scene, frame)?;
                     let g = actor.gpu.as_mut().ok_or("shot actor needs a Metal scene")?;
                     g.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                     actor.stats.total_moved_tris += upd.moved_tris;

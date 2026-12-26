@@ -9382,7 +9382,7 @@ impl AnimSequenceRenderer {
                             .or(next_frame_for_cam_blur);
 
                         let tu = Instant::now();
-                        let upd = inc.update_frame(scene, sf0);
+                        let upd = inc.update_for_refit(scene, sf0)?;
                         gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                         self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                         self.stats.total_moved_tris += upd.moved_tris;
@@ -9424,16 +9424,22 @@ impl AnimSequenceRenderer {
                 }
             } else {
                 let tu = Instant::now();
-                let upd = inc.update_frame(scene, frame);
-                if let Err(e) = gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
-                    // CPU transforms have already advanced. Never reuse a partially updated AS.
-                    self.metal_failed = true;
-                    if require_gpu {
-                        return Err(format!("Metal geometry update failed: {e}"));
+                let upload = inc.update_for_refit(scene, frame).and_then(|upd| {
+                    gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                    Ok(upd)
+                });
+                let upd = match upload {
+                    Ok(upd) => upd,
+                    Err(e) => {
+                        // CPU transforms have already advanced. Never reuse a partially updated AS.
+                        self.metal_failed = true;
+                        if require_gpu {
+                            return Err(format!("Metal geometry update failed: {e}"));
+                        }
+                        eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
+                        break 'incremental;
                     }
-                    eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
-                    break 'incremental;
-                }
+                };
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
                 if rotate {
@@ -9686,11 +9692,16 @@ impl AnimSequenceRenderer {
                     .or_else(|| shutter_subframes.get(sub_i + 1))
                     .or(next_frame_for_cam_blur);
                 let tu = Instant::now();
-                let upd = self.inc.update_frame(scene, sf0);
-                if let Err(e) = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges) {
-                    failure = Some(e);
-                    break;
-                }
+                let upd = match self.inc.update_for_refit(scene, sf0).and_then(|upd| {
+                    gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)?;
+                    Ok(upd)
+                }) {
+                    Ok(upd) => upd,
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
+                };
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
                 let (c0, ap0, foc0) = resolve_gpu_camera(scene, sf0, aspect);
@@ -9729,12 +9740,16 @@ impl AnimSequenceRenderer {
             }
         } else {
             let tu = Instant::now();
-            let upd = self.inc.update_frame(scene, frame);
-            failure = gpu
-                .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
+            failure = self
+                .inc
+                .update_for_refit(scene, frame)
+                .and_then(|upd| {
+                    gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)?;
+                    self.stats.total_moved_tris += upd.moved_tris;
+                    Ok(())
+                })
                 .err();
             self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
-            self.stats.total_moved_tris += upd.moved_tris;
             if failure.is_none() {
                 let pt_c0 = to_pt_cam(&cam_main, ap_main, foc_main);
                 let pt_c1 = next_frame_for_cam_blur.map(|f1| {
