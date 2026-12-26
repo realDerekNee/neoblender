@@ -8,6 +8,7 @@ use std::io::Write;
 mod adaptive;
 mod archive;
 mod bands;
+mod build_budget;
 mod features;
 mod footprint;
 mod guides;
@@ -1129,11 +1130,15 @@ fn render_inner<'scope>(
         }
     }
     let parts = ribbons::partition(&mut spec.assets)?;
+    let meshes = build_budget::Meshes::new(&spec.assets)?;
     let mut copies = Vec::new();
     if !parts.is_empty() {
         ribbons::cluster(&spec.assets, &parts, &mut points, &mut arcs, &mut roots)?;
-        let expanded = ribbons::expand(&parts, &mut descriptors, data, &mut copies)?;
-        placements = buf_with(d, &expanded).ok_or("curve placements")?;
+    }
+    if !parts.is_empty() || !meshes.extra.is_empty() {
+        let mut expanded = ribbons::expand(&parts, &mut descriptors, data, &mut copies)?;
+        meshes.expand(&mut descriptors, &mut expanded, &mut copies)?;
+        placements = buf_with(d, &expanded).ok_or("partitioned placements")?;
     }
     let instance_count = descriptors.len();
     let mut instances = buf_with(d, &descriptors).ok_or("instances")?;
@@ -1316,13 +1321,21 @@ fn render_inner<'scope>(
     // A pipelined band is committed before retirement. Count it once at
     // the same completion fence as serial bands, without submitting twice.
     let retire = |cb: &ProtocolObject<dyn MTLCommandBuffer>| -> Result<[f64; 2]> {
-        let times = super::completed_times(cb)?;
         let (count, max_ms, valid) = metal_commands.get();
+        let location = || cb.label().map_or(String::new(), |s| format!(" [{s}]"));
+        let times = super::completed_times(cb).map_err(|e| format!("{e} #{}{}", count + 1, location()))?;
         #[cfg(feature = "bench-oidn-commands")]
         if count == 0 {
             crate::oidn::commands::install(cb);
         }
         let ms = (times[1] - times[0]) * 1000.;
+        if times[0] <= 0. || !ms.is_finite() || ms <= 0. || ms >= crate::metal_budget::LIMIT_MS {
+            return Err(format!(
+                "instanced Metal command #{}{} outside budget: {ms:.6} ms",
+                count + 1,
+                location()
+            ));
+        }
         metal_commands.set((
             count + 1,
             max_ms.max(ms),
@@ -1344,14 +1357,22 @@ fn render_inner<'scope>(
     // Bound transient memory. Independent bottom-level builds share an encoder
     // but never overlap their scratch buffers.
     let mut batch = Vec::new();
-    let mut transient = 0;
-    let mut segments = 0;
+    let mut load = build_budget::Batch::default();
     let mut submit = |batch: &mut Vec<(Retained<MTLPrimitiveAccelerationStructureDescriptor>, usize, usize)>,
+                      load: build_budget::Batch,
                       blas: &mut Vec<As>,
                       peak: &mut usize|
      -> Result<()> {
         autoreleasepool(|_| {
             let cb = queue.commandBuffer().ok_or("BLAS command")?;
+            cb.setLabel(Some(&NSString::from_str(&format!(
+                "instanced-blas-{}-{}-tri{}-seg{}-scratch{}",
+                blas.len(),
+                batch.len(),
+                load.triangles,
+                load.segments,
+                load.scratch
+            ))));
             let ae = cb.accelerationStructureCommandEncoder().ok_or("BLAS encoder")?;
             let mut temps = Vec::new();
             for (desc, size, tmp) in batch.drain(..) {
@@ -1369,14 +1390,7 @@ fn render_inner<'scope>(
             Ok(())
         })
     };
-    for (s, g) in spec.assets.iter().zip(&meta) {
-        let n = s.stride.saturating_sub(3) * s.count;
-        if segments + n > ribbons::BUILD_SEGMENTS && !batch.is_empty() {
-            submit(&mut batch, &mut blas, &mut peak)?;
-            transient = 0;
-            segments = 0;
-        }
-        segments += n;
+    for (id, s) in meshes.shapes.iter().enumerate() {
         let geo: Retained<MTLAccelerationStructureGeometryDescriptor> = if s.stride == 0 {
             let tri = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
             tri.setVertexBuffer(Some(&corners));
@@ -1405,7 +1419,7 @@ fn render_inner<'scope>(
                 curve.setRadiusBufferOffset(s.base as usize * 16 + 12);
                 curve.setRadiusStride(16);
                 curve.setIndexBuffer(Some(&indices));
-                curve.setIndexBufferOffset(g[6] as usize * 4);
+                curve.setIndexBufferOffset(meta[id][6] as usize * 4);
             }
             Retained::into_super(curve)
         };
@@ -1417,19 +1431,17 @@ fn render_inner<'scope>(
         desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[geo])));
         desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
         let sizes = d.accelerationStructureSizesWithDescriptor(&desc);
-        transient += sizes.buildScratchBufferSize;
+        let prior = load;
+        if load.push(*s, sizes.buildScratchBufferSize)? {
+            submit(&mut batch, prior, &mut blas, &mut peak)?;
+        }
         if updates.is_some() {
             geometry.push((desc.clone(), sizes.buildScratchBufferSize));
         }
         batch.push((desc, sizes.accelerationStructureSize, sizes.buildScratchBufferSize));
-        if transient > 96 << 20 || batch.len() >= 64 {
-            submit(&mut batch, &mut blas, &mut peak)?;
-            transient = 0;
-            segments = 0;
-        }
     }
     if !batch.is_empty() {
-        submit(&mut batch, &mut blas, &mut peak)?;
+        submit(&mut batch, load, &mut blas, &mut peak)?;
     }
     let desc = MTLInstanceAccelerationStructureDescriptor::descriptor();
     desc.setInstancedAccelerationStructures(Some(&NSArray::from_retained_slice(&blas)));
@@ -1441,6 +1453,7 @@ fn render_inner<'scope>(
         .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
         .ok_or("TLAS")?;
     let cb = queue.commandBuffer().ok_or("TLAS command")?;
+    cb.setLabel(Some(&NSString::from_str(&format!("instanced-tlas-{instance_count}"))));
     let ae = cb.accelerationStructureCommandEncoder().ok_or("TLAS encoder")?;
     let scratch = d
         .newBufferWithLength_options(
@@ -1502,34 +1515,44 @@ fn render_inner<'scope>(
     let mut node_textures = Vec::with_capacity(atlas.textures().len());
     if !atlas.textures().is_empty() {
         use rayon::prelude::*;
-        const STAGING: usize = 256 << 20;
+        const STAGING: usize = build_budget::UPLOAD;
         let mut groups: Vec<(Vec<&NodeTexture>, usize)> = vec![];
         for t in atlas.textures() {
             match groups.last_mut() {
-                Some((group, bytes)) if *bytes + t.bytes() <= STAGING => {
+                Some((group, bytes)) if group.len() < 32 && *bytes + t.bytes() <= STAGING => {
                     group.push(t);
                     *bytes += t.bytes();
                 }
                 _ => groups.push((vec![t], t.bytes())),
             }
         }
-        let largest = groups.iter().map(|g| g.1).max().unwrap_or(0);
+        let largest = groups.iter().map(|g| g.1).max().unwrap_or(0).min(STAGING);
         let mut staging = d
             .newBufferWithLength_options(largest, MTLResourceOptions::StorageModeShared)
             .ok_or("texture staging")?;
-        for (group, bytes) in groups {
-            let mut rest = region(&mut staging, 0, (bytes / 16) as u32, 16)?;
-            let mut reads = Vec::with_capacity(group.len());
-            for t in &group {
-                let (span, tail) = rest.split_at_mut(t.bytes());
-                reads.push((*t, span));
-                rest = tail;
-            }
-            reads
-                .into_par_iter()
-                .try_for_each(|(t, span)| Atlas::read_span(&t.path, span, t.packed))?;
-            let cb = queue.commandBuffer().ok_or("texture command")?;
-            let blit = cb.blitCommandEncoder().ok_or("texture blit")?;
+        for (batch, (group, bytes)) in groups.into_iter().enumerate() {
+            let mut stream = if bytes > STAGING {
+                let path = &group[0].path;
+                let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                if file.metadata().map_err(|e| e.to_string())?.len() != bytes as u64 {
+                    return Err(format!("invalid node asset {}", path.display()));
+                }
+                Some(file)
+            } else {
+                let mut rest = region(&mut staging, 0, (bytes / 16) as u32, 16)?;
+                let mut reads = Vec::with_capacity(group.len());
+                for t in &group {
+                    let (span, tail) = rest.split_at_mut(t.bytes());
+                    reads.push((*t, span));
+                    rest = tail;
+                }
+                reads
+                    .into_par_iter()
+                    .try_for_each(|(t, span)| Atlas::read_span(&t.path, span, t.packed))?;
+                None
+            };
+            let mut cb = queue.commandBuffer().ok_or("texture command")?;
+            let mut blit = cb.blitCommandEncoder().ok_or("texture blit")?;
             let mut offset = 0;
             for t in group {
                 let desc = MTLTextureDescriptor::new();
@@ -1547,26 +1570,47 @@ fn render_inner<'scope>(
                 desc.setUsage(MTLTextureUsage::ShaderRead);
                 let texture = d.newTextureWithDescriptor(&desc).ok_or("node texture")?;
                 let row = t.width * if t.packed { 4 } else { 16 };
-                // SAFETY: this image's span starts at `offset`, holds width *
-                // height texels of this format and is no longer written.
-                unsafe {
-                    blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                        &staging,
-                        offset,
-                        row,
-                        row * t.height,
-                        MTLSize { width: t.width, height: t.height, depth: 1 },
-                        &texture,
-                        0,
-                        0,
-                        MTLOrigin { x: 0, y: 0, z: 0 },
-                    );
+                // A single large image occupies its own group. Split the
+                // upload on whole rows, keeping staging alive to the fence.
+                let rows = build_budget::upload_rows(row)?;
+                for y in (0..t.height).step_by(rows) {
+                    let height = rows.min(t.height - y);
+                    if let Some(file) = stream.as_mut() {
+                        // The preceding strip has retired before we reuse the
+                        // staging range. Only the file's final row has padding.
+                        let dst = region(&mut staging, 0, (row * height) as u32, 1)?;
+                        let tail = (y + height == t.height).then_some(t.bytes() - row * t.height);
+                        build_budget::read_strip(file, dst, t.packed, tail)?;
+                    }
+                    // SAFETY: a streamed image occupies its own group at offset
+                    // zero. Other groups contain complete images in table order.
+                    unsafe {
+                        blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                            &staging,
+                            offset,
+                            row,
+                            row * height,
+                            MTLSize { width: t.width, height, depth: 1 },
+                            &texture,
+                            0,
+                            0,
+                            MTLOrigin { x: 0, y, z: 0 },
+                        );
+                    }
+                    if y + height < t.height {
+                        blit.endEncoding();
+                        cb.setLabel(Some(&NSString::from_str(&format!("instanced-texture-{batch}-row{y}"))));
+                        complete(&cb)?;
+                        cb = queue.commandBuffer().ok_or("texture command")?;
+                        blit = cb.blitCommandEncoder().ok_or("texture blit")?;
+                    }
                 }
                 offset += t.bytes();
                 node_textures.push(texture);
             }
             blit.endEncoding();
             // The staging buffer is refilled by the next group.
+            cb.setLabel(Some(&NSString::from_str(&format!("instanced-texture-{batch}-end"))));
             complete(&cb)?;
         }
         let table = unsafe {
@@ -1798,6 +1842,10 @@ fn render_inner<'scope>(
     // queue scan / permutation, each path stage and the final film filter.
     // Separate command buffers add overhead; never mix these with timings.
     let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+    // A cheap background band does not predict the cost of a dense region
+    // on the next scanline. Limit expanded lanes before the scheduler has
+    // feedback, and keep the final full-frame film work in its own command.
+    let dense_scene = !profile && (c.corners >= 4_000_000 || c.points >= 1_000_000 || instance_count >= 65_536);
     let mut timestamps = Vec::new();
     let mut camera_target = 0.;
     let mut frame_updates = Vec::new();
@@ -1838,21 +1886,29 @@ fn render_inner<'scope>(
             let frame = motion::Frame::load(path, i, &spec)?;
             frame.pose(&spec, &mut cam, &mut placements, &mut instances, &copies)?;
             let mut build = Vec::new();
-            for &id in &frame.meshes {
-                motion::patch(path, i, id, &spec, &mut corners, &mut channels)?;
-                let (shape, bytes) = &geometry[id];
-                let work = d
-                    .newBufferWithLength_options((*bytes).max(16), MTLResourceOptions::StorageModePrivate)
-                    .ok_or("patch scratch")?;
-                let cmd = queue.commandBuffer().ok_or("patch command")?;
-                let enc = cmd.accelerationStructureCommandEncoder().ok_or("patch encoder")?;
-                enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&blas[id], shape, &work, 0);
-                enc.endEncoding();
-                peak = peak.max(d.currentAllocatedSize());
-                build.push(complete(&cmd)?);
+            for &source in &frame.meshes {
+                motion::patch(path, i, source, &spec, &mut corners, &mut channels)?;
+                for id in meshes.builds(source) {
+                    let (shape, bytes) = &geometry[id];
+                    let work = d
+                        .newBufferWithLength_options((*bytes).max(16), MTLResourceOptions::StorageModePrivate)
+                        .ok_or("patch scratch")?;
+                    let cmd = queue.commandBuffer().ok_or("patch command")?;
+                    cmd.setLabel(Some(&NSString::from_str(&format!("instanced-patch-{i}-{id}"))));
+                    let enc = cmd.accelerationStructureCommandEncoder().ok_or("patch encoder")?;
+                    enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
+                        &blas[id], shape, &work, 0,
+                    );
+                    enc.endEncoding();
+                    peak = peak.max(d.currentAllocatedSize());
+                    build.push(complete(&cmd)?);
+                }
             }
             if frame.moved() != 0 || !frame.meshes.is_empty() {
                 let cmd = queue.commandBuffer().ok_or("frame TLAS command")?;
+                cmd.setLabel(Some(&NSString::from_str(&format!(
+                    "instanced-frame-tlas-{i}-{instance_count}"
+                ))));
                 let enc = cmd.accelerationStructureCommandEncoder().ok_or("frame TLAS encoder")?;
                 enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&top, &desc, &scratch, 0);
                 enc.endEncoding();
@@ -1891,7 +1947,8 @@ fn render_inner<'scope>(
             // bands of a group. Commit the next band before waiting on the
             // previous one, so the GPU never idles while this thread wakes,
             // reads counts and encodes. Sizing lags by one measured band.
-            let overlap = wave && !deferred && !split && !profile && !debug_interval && continuations.is_some();
+            let overlap =
+                wave && !deferred && !split && !profile && !debug_interval && !dense_scene && continuations.is_some();
             let mut inflight: Option<(Obj<dyn MTLCommandBuffer>, u32, u32, usize, u32, usize)> = None;
             let mut sequence = 0usize;
             loop {
@@ -1915,6 +1972,11 @@ fn render_inner<'scope>(
                             end
                         } else {
                             scheduler.next(first_row, end - first_row)
+                        };
+                        let wanted = if dense_scene {
+                            wanted.min(build_budget::trace_rows(w, dispatch_lanes))
+                        } else {
+                            wanted
                         };
                         let (height, pixels) = if widths.is_empty() || phase != 0 {
                             let count = wanted.min(rows);
@@ -1942,17 +2004,27 @@ fn render_inner<'scope>(
                     let mut submit = |segment: u32| {
                         autoreleasepool(|_| -> Result<(Option<Obj<dyn MTLCommandBuffer>>, f64)> {
                             let mut cb = queue.commandBuffer().ok_or("frame")?;
+                            let steps = if phase == 0 { stages } else { 1 };
+                            let has_film = last && (reconstruction.is_some() || fold.is_some());
+                            let label = |cb: &ProtocolObject<dyn MTLCommandBuffer>, name: &str, stage: usize| {
+                                cb.setLabel(Some(&NSString::from_str(&format!(
+                                    "instanced-{name}-f{i}-pass{pass}-stage{stage}-y{first_row}x{height}-segment{segment}"
+                                ))));
+                            };
                             let mut subtotal = 0.;
                             let mut boundary =
                                 |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
+                                    label(cb, name, stage);
                                     let span = complete(cb)?;
                                     let ms = (span[1] - span[0]) * 1000.;
-                                    timestamps.push(json!([i, pass, phase, stage, name, ms]));
+                                    if split {
+                                        timestamps.push(json!([i, pass, phase, stage, name, ms]));
+                                    }
                                     subtotal += ms;
                                     *cb = queue.commandBuffer().ok_or("timestamp")?;
                                     Ok(())
                                 };
-                            for stage in 0..if phase == 0 { stages } else { 1 } {
+                            for stage in 0..steps {
                                 // Replay and adaptive mode are mutually exclusive.
                                 // Band origins are independent of the packed job count.
                                 let params = [
@@ -2129,7 +2201,10 @@ fn render_inner<'scope>(
                                     );
                                 }
                                 enc.endEncoding();
-                                if split {
+                                let more_stages = stage + 1 < steps;
+                                if (more_stages || has_film)
+                                    && (split || (dense_scene && (!more_stages || stage % 4 == 3)))
+                                {
                                     boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
                                 }
                             }
@@ -2225,6 +2300,14 @@ fn render_inner<'scope>(
                                 enc.endEncoding();
                             }
                             peak = peak.max(d.currentAllocatedSize());
+                            let end_name = if has_film && (split || dense_scene) {
+                                "film"
+                            } else if phase == 1 {
+                                "visibility"
+                            } else {
+                                "trace_shade"
+                            };
+                            label(&cb, end_name, steps);
                             if overlap {
                                 cb.commit();
                                 return Ok((Some(cb), subtotal));
@@ -2232,7 +2315,7 @@ fn render_inner<'scope>(
                             let span = complete(&cb)?;
                             let ms = (span[1] - span[0]) * 1000.;
                             if split {
-                                timestamps.push(json!([i, pass, phase, stages, "film", ms]));
+                                timestamps.push(json!([i, pass, phase, steps, end_name, ms]));
                             }
                             Ok((None, subtotal + ms))
                         })
