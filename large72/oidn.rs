@@ -5,11 +5,16 @@ mod review_large72 {
     use std::sync::atomic::AtomicUsize;
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     static BYTES: AtomicUsize = AtomicUsize::new(0);
+    static FAIL_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+    static FAILED: AtomicBool = AtomicBool::new(false);
     // No hardware calls. Handles are opaque non-null tokens, never dereferenced.
     unsafe extern "C" fn make(_:i32)->Handle { 1usize as Handle }
     unsafe extern "C" fn op(_:Handle){}
-    unsafe extern "C" fn execute(_:Handle){ COUNT.fetch_add(1,Ordering::SeqCst); }
-    unsafe extern "C" fn err(_:Handle,_:*mut *const c_char)->i32 {0}
+    unsafe extern "C" fn execute(_:Handle){
+        let id=COUNT.fetch_add(1,Ordering::SeqCst)+1;
+        if FAIL_DISPATCH.load(Ordering::SeqCst)==id{FAILED.store(true,Ordering::SeqCst);}
+    }
+    unsafe extern "C" fn err(_:Handle,_:*mut *const c_char)->i32 {i32::from(FAILED.swap(false,Ordering::SeqCst))}
     unsafe extern "C" fn buf(_:Handle,_:usize)->Handle{ 1usize as Handle }
     unsafe extern "C" fn write(_:Handle,_:usize,n:usize,_:*const c_void){BYTES.fetch_add(n,Ordering::SeqCst);}
     unsafe extern "C" fn read(_:Handle,_:usize,n:usize,_:*mut c_void){BYTES.fetch_add(n,Ordering::SeqCst);}
@@ -88,5 +93,36 @@ mod review_large72 {
         let ok=unsafe {run(&mut device(),false,key(w,h),&c,Some(&g),Some(&g),None)}.is_some();
         eprintln!("highlight reference={reference:.8} computed={scale} success={ok} dispatches={}",counts().0);
         assert!(ok && (scale as f64-reference).abs()<1e-5);
+    }
+    #[test]
+    fn failed_tiles_evict_the_entire_snapshot_then_rebuild_on_retry(){
+        let (w,h)=(321,320);
+        let k=key(w,h);
+        let mut c=vec![[0.5;3];w*h];
+        let mut a=vec![[0.8;3];w*h];
+        let n=vec![[0.,0.,1.];w*h];
+        let render=|d:&mut Device, color:&[[f32;3]], alb:&[[f32;3]], target|{
+            counts();
+            FAIL_DISPATCH.store(target,Ordering::SeqCst);
+            let image=unsafe{run(d,true,k,color,Some(alb),Some(&n),None)};
+            FAIL_DISPATCH.store(0,Ordering::SeqCst);
+            (image.map(|v|v.len()),counts().0)
+        };
+        let mut d=device();
+        assert_eq!(render(&mut d,&c,&a,0),(Some(w*h),6));
+        for i in 1..=6{
+            a[w*h-1][0]+=0.001;
+            assert_eq!(render(&mut d,&c,&a,i),(None,i));
+            assert!(d.plans.is_empty());
+            assert_eq!(render(&mut d,&c,&a,0),(Some(w*h),6));
+            assert_eq!(render(&mut d,&c,&a,0),(Some(w*h),2));
+        }
+        for i in 1..=2{
+            c[0][2]+=0.2;
+            assert_eq!(render(&mut d,&c,&a,i),(None,i));
+            assert!(d.plans.is_empty());
+            assert_eq!(render(&mut d,&c,&a,0),(Some(w*h),6));
+        }
+        eprintln!("recovery: 6 fresh and 2 cached tile errors, no partial output, full retry on same device");
     }
 }
