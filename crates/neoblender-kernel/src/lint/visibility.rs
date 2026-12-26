@@ -102,23 +102,28 @@ pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) ->
         if mat.is_some_and(|m| m.alpha <= 0.) {
             continue;
         }
-        // Plain oversized ground meshes also merit an edge check. Open
-        // silhouettes of props, ridgelines and foliage are intentional.
+        // Authors also use backdrop to omit props and foliage from auto
+        // framing. Only assume a set boundary for a substantial sheet.
+        // cover explicitly opts in even for a curved or uneven surface.
+        let sheet = frame.object_aabb.get(id).is_some_and(|b| {
+            let d = b.max - b.min;
+            let span = d.x.min(d.y);
+            let ground = span > distance * 0.65 && d.z < 0.12 * span && b.max.z < eye.z;
+            let mut axes = d.to_array();
+            axes.sort_by(f64::total_cmp);
+            ground || (has("backdrop") && axes[1] > distance * 0.20 && axes[0] < axes[1] * 0.20)
+        });
         let cover = !has("edge_ok")
             && (has("cover")
                 || (!["tree", "shrub", "ridge", "path", "road", "curb"]
                     .iter()
                     .any(|s| has(s))
                     && (has("floor")
-                        || has("backdrop")
+                        || obj.collection == "shot"
+                        || sheet
                         || id
                             .split(['_', '-'])
-                            .any(|word| matches!(word, "background" | "backdrop" | "floor" | "ground"))
-                        || frame.object_aabb.get(id).is_some_and(|b| {
-                            let d = b.max - b.min;
-                            let span = d.x.min(d.y);
-                            span > distance * 0.65 && d.z < 0.12 * span && b.max.z < eye.z
-                        }))));
+                            .any(|word| matches!(word, "background" | "backdrop" | "floor" | "ground")))));
         complexity = complexity
             .saturating_add(mesh.positions.len())
             .saturating_add(mesh.indices.len());
@@ -166,7 +171,8 @@ pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) ->
         if sample
             .subjects
             .iter()
-            .any(|s| s.clipped || s.visible_fraction < 0.96 || s.visible_pixels < 24)
+            .any(|s| s.clipped || s.visible_fraction < 0.85 || s.visible_pixels < 24)
+            || !sample.edges.is_empty()
         {
             // Legacy main position tracks apply even to a newly inserted
             // active camera. An appended still would be silently overridden.
@@ -221,12 +227,15 @@ impl Sample {
     }
 
     fn improves(&self, original: &Self) -> bool {
+        // A pullback can improve the percentage by shrinking the very
+        // detail we want to show. Accept that trade only to rescue a crop.
+        let rescuing_crop = original.subjects.iter().any(|s| s.clipped);
         self.score() > original.score() + 0.025
             && self.edges.len() <= original.edges.len()
             && self.subjects.iter().zip(&original.subjects).all(|(s, prev)| {
                 (!s.clipped || prev.clipped)
                     && s.visible_fraction + 0.07 >= prev.visible_fraction
-                    && s.visible_pixels >= (prev.visible_pixels / 2).min(48)
+                    && s.visible_pixels >= (prev.visible_pixels / 2).min(if rescuing_crop { 48 } else { usize::MAX })
             })
     }
 }
@@ -245,6 +254,7 @@ impl Stage<'_> {
         // the original mask size before offering a runnable still camera.
         for (side, rise, scale) in [
             (0., 0., 1.18),
+            (0., 0., 1.32),
             (0., 0., 1.5),
             (-0.22, 0., 1.),
             (0.22, 0., 1.),

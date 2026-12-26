@@ -259,6 +259,8 @@ impl CompositionReport {
             }
             if s.projected_pixels == 0 {
                 line.push_str(" no footprint (off screen, hidden or too small)");
+            } else if (1..24).contains(&s.visible_pixels) {
+                line.push_str(" tiny footprint, verify at delivery size");
             }
             for b in &s.blockers {
                 line.push_str(&format!(" blocked by {} {:.1}%", b.id, 100. * b.fraction));

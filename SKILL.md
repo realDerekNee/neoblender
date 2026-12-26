@@ -38,10 +38,12 @@ Read `warnings`, `lint.report.framing` (including `hint`) and `lint.report.compo
   `composition.camera.predicted` against the current view. Try appending
   `composition.camera.command` for a still, then re-render and check every
   subject. For a fixed view, shift the offending prop or open up the gap.
-  For motion, verify one camera across the full travel.
+  For motion, verify one camera across the full travel. A moving `main` track
+  overrides added stills, so adjust its keys directly. If changing the view
+  would break the brief, preserve it and reposition the occluder instead.
 - Check `edges` where ground or scenery meets empty space. Each `at` is a
   fraction from the top left. Extend the set. Use `| tag("cover")` to check
-  a custom backdrop and `| tag("edge_ok")` for an intentional edge. Fix
+  a custom backdrop, especially curved scenery, and `| tag("edge_ok")` for an intentional edge. Fix
   `missing_material` and inspect `default_clay` for forgotten finishes.
   Use `| tag("clay_ok")` if the clay finish is intentional.
 - **Open the PNG.** Check the silhouette, glass, contrast, contact shadows
@@ -157,7 +159,7 @@ hills = ridge(120,12,depth=18,layers=3,seed=9,fade=0.3) | move(0,42,0)
   omit it. A separate `curb(8,w=0.16,h=0.14)` runs along X.
 - Keep the built-in materials. Use `color=` for the main tint, `edge=` for
   paving or path borders, `bark=` for trees. Vary `seed` and height across
-  clusters. For nearby joints and foliage use `detail=2`, for middle distance
+  clusters. Keep branches clear of walls. Use a trunk setback of at least half the canopy width. For nearby joints and foliage use `detail=2`, for middle distance
   use 1, for distant context use 0 and raise `fade` toward 1 for paler tones.
   Ridges span X and rise in layers toward +Y. Turn them to face the view.
 - If eaves go black, raise sky fill. For washed-out stone, reduce the fill

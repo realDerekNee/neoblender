@@ -163,3 +163,16 @@ fn an_untagged_vertical_backdrop_can_end_inside_the_picture() {
     assert_eq!(r.edges[0].id, "backdrop");
     assert_eq!(r.camera_id, "main");
 }
+
+#[test]
+fn decorative_background_props_are_not_mistaken_for_set_boundaries() {
+    let s = stage(
+        r#"
+pine=sphere(.9)|move(-2,1,1.3)|mat(#685)|tag("backdrop")
+wall=box(3,.1,3)|move(1,1,1.5)|mat(#fff)|tag("backdrop")
+"#,
+    );
+    let r = s.lint(false, 1.).composition.unwrap();
+    assert_eq!(r.edges.len(), 1);
+    assert_eq!(r.edges[0].id, "wall");
+}

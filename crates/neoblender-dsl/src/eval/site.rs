@@ -222,8 +222,8 @@ impl Site {
         let shade = self.surface("shade", tint(green, 0.56), 0.);
         let tips = self.surface("tips", tint(green, 1.48), 0.);
         let limbs = if shrub { 10 } else { 13 };
-        let sprays = [2, 4, 6][self.detail];
-        let blades = [5, 9, 14][self.detail];
+        let sprays = [2, 5, 6][self.detail];
+        let blades = [5, 11, 14][self.detail];
         // Per limb: one bough, three forks, one twig per spray and six
         // vertices per leaf. Bounds include the root flare and leader.
         generation::rings("plant", 1, 256 + limbs * (100 + 3 * sprays * (20 + blades * 6)), 0)?;
@@ -281,11 +281,11 @@ impl Site {
                         let stem = joint.lerp(bud, foliage.range(0.4, 1.));
                         let mut axis = (radial(azimuth) + Vec3::Z * foliage.range(-0.8, 1.3)).normalized()
                             * foliage.range(0.64, 1.35)
-                            * [0.17, 0.106, 0.071][self.detail];
+                            * [0.15, 0.085, 0.068][self.detail];
                         axis.z = axis.z.max(0.015 - stem.z);
                         let side = (Vec3::Z.cross(axis).normalized() + Vec3::Z * foliage.range(-0.55, 0.55))
                             .normalized()
-                            * (axis.length() * foliage.range(0.27, 0.44));
+                            * (axis.length() * foliage.range(0.23, 0.39));
                         let value = light + foliage.range(0., 1.);
                         let tone = if value < 0.44 {
                             shade

@@ -29,8 +29,12 @@ candidate based on main at 45e6d39d. Remove the artifact job after use.
   relevant moment. A majority must see **each** item for a brief to pass.
   Agent-authored tags and geometric probes are a separate technical audit.
 - Primary target: more wins than losses in the ten standalone architecture
-  cases. Also compare standalone non-architecture and motion against round
-  two (appearance 3.833 and 4.00, preference 6/3/1 and 4/0/1, respectively).
+  cases. Compare other stills and motion separately against round two.
+  The published 3.833 and 4.00 (6/3/1 and 4/0/1) include edits. Before
+  unsealing, recomputation from round2/held.tsv excluding those edits gives
+  3.792 (4/3/1) for other stills and 4.00 (3/0/1) for motion. Also show
+  the combined non-architecture total, previously 3.861 (7/3/2) over 12
+  standalone tasks. Compare rates for unequal denominators.
   Show both absolute scores and the paired result against the old renderer.
   Report named-item failures across every brief, including the edits separately.
   Different briefs and author clusters limit direct cross-round comparisons.
