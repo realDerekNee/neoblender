@@ -207,6 +207,105 @@ fn cpu_poses<'a>(
     })
 }
 
+// Metal and CUDA integrate equal-duration intervals. A camera cut inside
+// one of those intervals must become a boundary, never a linear camera move.
+struct GpuShutter {
+    cuts: Vec<f64>,
+    duration: f64,
+    steps: usize,
+    limit: usize,
+}
+
+impl GpuShutter {
+    fn new(scene: &Scene, samples: u32, options: VideoOptions) -> Self {
+        use neoblender_ir::{AnimChannel, Easing};
+        let duration = f64::from(options.shutter.clamp(0., 1.));
+        let limit = samples.clamp(1, 16) as usize;
+        let steps = (options.motion_steps as usize).clamp(1, limit);
+        let mut cuts = Vec::new();
+        if duration > 1e-4 {
+            let id = scene.cameras.first().map_or("main", |cam| cam.id.as_str());
+            // The last track wins. As in kinematics::targets_camera, only
+            // position and target accept the legacy active-camera alias.
+            let mut seen = std::collections::HashSet::new();
+            for track in scene.animations.iter().rev() {
+                let vector = matches!(track.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget);
+                if !track.channel.is_camera()
+                    || track.keyframes.is_empty()
+                    || !(track.target_id == id || vector && track.target_id == "main")
+                    || !seen.insert(&track.channel)
+                {
+                    continue;
+                }
+                for pair in track.keyframes.windows(2) {
+                    let (a, b) = (&pair[0], &pair[1]);
+                    if matches!(a.easing, Easing::Step)
+                        && b.frame.is_finite()
+                        && (a.value[0] != b.value[0] || vector && a.value != b.value)
+                    {
+                        cuts.push(b.frame);
+                    }
+                }
+            }
+            cuts.sort_unstable_by(f64::total_cmp);
+            cuts.dedup();
+        }
+        Self {
+            cuts,
+            duration,
+            steps,
+            limit,
+        }
+    }
+
+    fn steps_at(&self, frame: f64) -> Result<usize, String> {
+        let first = self.cuts.partition_point(|&t| t <= frame);
+        let end = self.cuts.partition_point(|&t| t < frame + self.duration);
+        if first >= end {
+            return Ok(self.steps);
+        }
+        let cuts = &self.cuts[first..end];
+        // Use the exact same time arithmetic as the evaluator below. A
+        // near miss would still put the two sides of a cut in one interval.
+        for count in self.steps..=self.limit {
+            if cuts
+                .iter()
+                .all(|&cut| (1..count).any(|i| shutter_boundary(frame, self.duration, i, count) == cut))
+            {
+                return Ok(count);
+            }
+        }
+        Err(format!(
+            "GPU shutter at frame {frame} cannot align camera cuts ({} total, first at {}) with {} to {} equal intervals. Adjust --motion-steps, samples or shutter, or use --device cpu.",
+            cuts.len(), cuts[0], self.steps, self.limit
+        ))
+    }
+}
+
+fn shutter_boundary(frame: f64, shutter: f64, i: usize, steps: usize) -> f64 {
+    frame + shutter * (i as f64 / steps as f64)
+}
+
+/// Validate the selected timeline before writing any companion outputs.
+/// A shutter spans at most one frame, so only frames containing cuts matter.
+pub fn validate_gpu_shutter(
+    scene: &Scene,
+    range: &VideoRange,
+    mode: VideoMode,
+    options: VideoOptions,
+) -> Result<(), String> {
+    if let VideoMode::PathTrace { samples, .. } = mode {
+        let plan = GpuShutter::new(scene, samples, options);
+        for &cut in &plan.cuts {
+            let frame = cut.floor();
+            if frame >= f64::from(*range.frames().start()) && frame <= f64::from(*range.frames().end()) {
+                plan.steps_at(frame)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 // Metal and CUDA interpolate the camera between consecutive shutter poses.
 // The exposure is half-open. A stepped key at the cut belongs only to
 // the next interval. Never use the right-hand pose as the preceding end.
@@ -216,7 +315,7 @@ fn gpu_shutter_poses(
     steps: usize,
     evaluate: &dyn Fn(f64) -> EvaluatedFrame,
 ) -> (Vec<EvaluatedFrame>, Vec<EvaluatedFrame>) {
-    let at = |i: usize| frame + shutter * (i as f64 / steps as f64);
+    let at = |i: usize| shutter_boundary(frame, shutter, i, steps);
     let mut starts = Vec::with_capacity(steps);
     let mut ends = Vec::with_capacity(steps);
     for i in 0..steps {
@@ -757,15 +856,35 @@ fn render_clip(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
-    let device = sampling.device(device);
+    let mut device = sampling.device(device);
     let first_index = input.first_index;
     let frames = input.ready;
     let eval_at = input.eval_at;
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
-    if matches!(mode, VideoMode::Studio) {
+    let VideoMode::PathTrace { samples, .. } = mode else {
         return render_studio_video(scene, frames, width, height, out_path);
+    };
+    // Validate every evaluated GPU exposure before starting the encoder.
+    // A caller supplying discrete poses without an evaluator defines its
+    // own camera interpolation, independent of the scene's keyframes.
+    let mut camera_steps = Vec::new();
+    if eval_at.is_some() && device != RenderDevice::Cpu && vopts.shutter > 1e-4 {
+        let plan = GpuShutter::new(scene, samples, vopts);
+        if !plan.cuts.is_empty() {
+            for frame in frames {
+                match plan.steps_at(frame.frame) {
+                    Ok(count) => camera_steps.push(count),
+                    Err(error) if device == RenderDevice::Gpu => return Err(error),
+                    Err(error) => {
+                        eprintln!("nb: {error} Using CPU for this clip.");
+                        device = RenderDevice::Cpu;
+                        break;
+                    }
+                }
+            }
+        }
     }
     let is_gif = encoder::destination(width, height, out_path)?;
 
@@ -1104,7 +1223,8 @@ fn render_clip(
                     let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
                         if !cpu_shutter && shutter > 1e-4 {
                             if let Some(ev_fn) = eval_at {
-                                let (mut ends, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
+                                let steps = camera_steps.get(i).copied().unwrap_or(m_steps);
+                                let (mut ends, subs) = gpu_shutter_poses(fr.frame, shutter, steps, ev_fn);
                                 let end = ends.pop();
                                 renderer.shutter_camera_ends = ends;
                                 (end, subs)
@@ -1513,6 +1633,95 @@ mod tests {
             assert_eq!(starts[0].camera_optics.lens_mm, Some(24. + i as f64 * 72.));
             assert_eq!(recovered.camera_optics.lens_mm, Some(60. + i as f64 * 72.));
         }
+    }
+
+    fn lens_cut_scene(cut: f64) -> Scene {
+        use neoblender_ir::{AnimChannel, AnimTrack, Camera, Easing, Keyframe};
+        let mut scene = Scene::new();
+        scene.cameras.push(Camera {
+            id: "hero".into(),
+            lens_mm: 24.,
+            ..Default::default()
+        });
+        scene.animations.push(AnimTrack {
+            target_id: "hero".into(),
+            channel: AnimChannel::CameraLens,
+            keyframes: vec![
+                Keyframe {
+                    frame: 0.,
+                    value: [24.; 3],
+                    easing: Easing::Step,
+                },
+                Keyframe {
+                    frame: cut,
+                    value: [96.; 3],
+                    easing: Easing::Linear,
+                },
+            ],
+        });
+        scene
+    }
+
+    #[test]
+    fn gpu_shutter_refines_one_step_without_interpolating_through_a_lens_cut() {
+        let scene = lens_cut_scene(0.5);
+        let evaluate = |t| neoblender_kernel::evaluate_frame(&scene, t);
+        for (motion_steps, samples, expected) in [(1, 16, 2), (4, 16, 4), (1, 3, 2)] {
+            let options = VideoOptions {
+                shutter: 1.,
+                motion_steps,
+                ..Default::default()
+            };
+            let plan = GpuShutter::new(&scene, samples, options);
+            let steps = plan.steps_at(0.).unwrap();
+            assert_eq!(steps, expected);
+            let (ends, starts) = gpu_shutter_poses(0., 1., steps, &evaluate);
+            for (i, (start, end)) in starts.iter().zip(&ends).enumerate() {
+                let lens = if i < steps / 2 { 24. } else { 96. };
+                assert_eq!(start.camera_optics.lens_mm, Some(lens));
+                assert_eq!(end.camera_optics.lens_mm, Some(lens));
+            }
+        }
+    }
+
+    #[test]
+    fn gpu_cut_preflight_is_half_open_and_respects_the_selected_range_and_budget() {
+        let mut scene = lens_cut_scene(0.5);
+        let options = VideoOptions {
+            shutter: 1.,
+            motion_steps: 1,
+            ..Default::default()
+        };
+        let first = (0u32..=0).into();
+        let mode = VideoMode::PathTrace {
+            samples: 1,
+            denoise: false,
+        };
+        assert!(validate_gpu_shutter(&scene, &first, mode, options).is_err());
+        validate_gpu_shutter(&scene, &(1u32..=2).into(), mode, options).unwrap();
+        validate_gpu_shutter(
+            &scene,
+            &first,
+            mode,
+            VideoOptions {
+                shutter: 0.5,
+                ..options
+            },
+        )
+        .unwrap();
+        let many = VideoMode::PathTrace {
+            samples: 64,
+            denoise: false,
+        };
+        scene.animations[0].keyframes[1].frame = 0.31;
+        assert!(validate_gpu_shutter(&scene, &first, many, options).is_err());
+        // An unused optical track cannot veto a movie. The old "main"
+        // alias applies to a position track, including a y-only jump.
+        scene.animations[0].target_id = "main".into();
+        validate_gpu_shutter(&scene, &first, many, options).unwrap();
+        scene.animations[0].channel = neoblender_ir::AnimChannel::CameraPos;
+        scene.animations[0].keyframes[1].value = [24., 96., 24.];
+        assert!(validate_gpu_shutter(&scene, &first, many, options).is_err());
     }
 
     #[test]

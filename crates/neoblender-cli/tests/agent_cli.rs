@@ -689,6 +689,26 @@ fn gpu_movie_checks_the_selected_sampler_before_exporting() {
     for args in [&seeded[..], &["eval", "scene.nb"]] {
         assert_gpu_movie_rejected(&dir, args, None, "GPU animation does not support bloom");
     }
+    std::fs::write(
+        dir.join("scene.nb"),
+        "timeline(fps=24,frames=2)\npart=cube(1)\ncam(\"hero\",pos=(0,-5,0),target=(0,0,0),lens=24)\nanim_cam(\"hero\",0..0.5,lens=(24,96),ease=\"step\")\n",
+    )
+    .unwrap();
+    for (spp, error) in [("1", "cannot align camera cuts"), ("16", NO_VIDEO_GPU)] {
+        let args = [
+            "eval",
+            "scene.nb",
+            "--shutter",
+            "1",
+            "--motion-steps",
+            "1",
+            "-s",
+            spp,
+            "--mp4-range",
+            "0:0",
+        ];
+        assert_gpu_movie_rejected(&dir, &args, None, error);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
