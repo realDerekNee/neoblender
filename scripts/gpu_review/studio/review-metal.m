@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <time.h>
 
 static IMP previous;
 static _Atomic(unsigned long long) peak, submitted, completed;
@@ -20,6 +21,9 @@ static void record(id<MTLCommandBuffer> buffer, SEL selector) {
         double duration = 1e3 * (finished.GPUEndTime - finished.GPUStartTime);
         if (duration >= 10 || serial <= 5 || finished.status != MTLCommandBufferStatusCompleted)
             fprintf(stderr, "NB_REVIEW_STAGE i=%llu label=%s ms=%.6f\n",serial,finished.label.UTF8String ?: "(private)", duration);
+        if (duration >= 10 || serial <= 5 || finished.status != MTLCommandBufferStatusCompleted)
+            fprintf(stderr, "NB_REVIEW_CLOCK pid=%d i=%llu start=%.9f end=%.9f completed_ns=%llu\n",
+                    getpid(), serial, finished.GPUStartTime, finished.GPUEndTime, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
         if (finished.status != MTLCommandBufferStatusCompleted ||
             !isfinite(duration) || duration <= 0 || duration >= limit_ms) {
             fprintf(stderr, "NB_REVIEW_LIMIT ms=%.6f status=%ld\n", duration, (long)finished.status);
