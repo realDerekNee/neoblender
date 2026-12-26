@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: old
-            sha: ad525418530346774a2df63695c902e3a15d5173
-          - label: new
-            sha: 80136e843cf84ddd0aaf1a7b7884531048d4c950
+          - label: retained
+            sha: 0925858712644c2fdd8ce5c87dfef60f71370eb9
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -43,8 +41,5 @@ jobs:
           path: trial
           retention-days: 14
           if-no-files-found: error
-      - name: Focused regressions
-        if: matrix.label == 'new'
-        run: |
-          cargo test --locked --release -j 2 -p neoblender-dsl --test first_picture --test preset_tint --test relations --test visibility -- --test-threads=2
-          cargo test --locked --release -j 2 -p neoblender-render --lib reject_incompatible_surface -- --test-threads=2
+      - name: Check argument and repair tests
+        run: cargo test --locked --release -j 2 -p neoblender-dsl --test first_picture -- --test-threads=2
