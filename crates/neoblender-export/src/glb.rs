@@ -8,6 +8,9 @@ use crate::object_world_matrix;
 pub(crate) mod animation;
 mod binary;
 pub(crate) mod camera;
+mod geometry;
+#[cfg(test)]
+mod geometry_tests;
 pub(crate) mod procedural;
 use binary::{BinBuilder, FileParts};
 mod textures;
@@ -625,52 +628,48 @@ fn point_segment_dist_sq(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     (p - proj).length_sq()
 }
 
-fn compute_smooth_skin_weights(mesh: &TriMesh, obj_world_hb: &Mat4, rig: &Rig) -> (Vec<[u16; 4]>, Vec<[f32; 4]>) {
+fn upload_skin(
+    bin: &mut BinBuilder,
+    mesh: &TriMesh,
+    source: Option<&[u32]>,
+    obj_world_hb: &Mat4,
+    rig: &Rig,
+) -> (usize, usize) {
     let n_verts = mesh.positions.len();
     let n_bones = rig.bones.len();
+    let target = Some(TARGET_ARRAY_BUFFER);
 
     if mesh.skin_joints.len() == n_verts && mesh.skin_weights.len() == n_verts && n_bones > 0 {
-        let mut joints = Vec::with_capacity(n_verts);
-        let mut weights = Vec::with_capacity(n_verts);
         let max_j = (n_bones - 1) as u16;
-        for i in 0..n_verts {
-            let j = mesh.skin_joints[i];
-            let w = mesh.skin_weights[i];
-            let jc = [j[0].min(max_j), j[1].min(max_j), j[2].min(max_j), j[3].min(max_j)];
+        let joints = geometry::ordered(&mesh.skin_joints, source).map(|j| j.map(|i| i.min(max_j)));
+        let weights = geometry::ordered(&mesh.skin_weights, source).map(|w| {
             let sum = w[0].max(0.0) + w[1].max(0.0) + w[2].max(0.0) + w[3].max(0.0);
-            let wc = if sum > 1e-6 {
-                [
-                    w[0].max(0.0) / sum,
-                    w[1].max(0.0) / sum,
-                    w[2].max(0.0) / sum,
-                    w[3].max(0.0) / sum,
-                ]
+            if sum > 1e-6 {
+                w.map(|x| x.max(0.0) / sum)
             } else {
                 [1.0, 0.0, 0.0, 0.0]
-            };
-            joints.push(jc);
-            weights.push(wc);
-        }
-        return (joints, weights);
+            }
+        });
+        return (bin.push_u16_vec4(joints, target), bin.floats(weights, target, false));
     }
 
     let rig_inv = rig.origin.to_mat4().inverse().unwrap_or(Mat4::IDENTITY);
     let to_rig = rig_inv.mul(obj_world_hb);
 
-    let mut joints = Vec::with_capacity(n_verts);
-    let mut weights = Vec::with_capacity(n_verts);
-
-    for &pos in &mesh.positions {
+    // Evaluate the smaller of the source and split vertex sets. On a
+    // sharp edge, copies of a source vertex have identical distances.
+    let subset = source.filter(|s| s.len() < n_verts);
+    let positions = geometry::ordered(&mesh.positions, subset);
+    let mut joints = Vec::with_capacity(positions.len());
+    let mut weights = Vec::with_capacity(positions.len());
+    let mut dists = Vec::with_capacity(n_bones);
+    for pos in positions {
         let p_rig = to_rig.transform_point(Vec3::from_array(pos));
-        let mut dists: Vec<(usize, f64)> = rig
-            .bones
-            .iter()
-            .enumerate()
-            .map(|(bi, b)| {
-                let d2 = point_segment_dist_sq(p_rig, Vec3::from_array(b.head), Vec3::from_array(b.tail));
-                (bi, d2)
-            })
-            .collect();
+        dists.clear();
+        dists.extend(rig.bones.iter().enumerate().map(|(bi, b)| {
+            let d2 = point_segment_dist_sq(p_rig, Vec3::from_array(b.head), Vec3::from_array(b.tail));
+            (bi, d2)
+        }));
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
         let mut j = [0u16; 4];
@@ -695,7 +694,10 @@ fn compute_smooth_skin_weights(mesh: &TriMesh, obj_world_hb: &Mat4, rig: &Rig) -
         weights.push(w);
     }
 
-    (joints, weights)
+    let order = if subset.is_some() { None } else { source };
+    let j = bin.push_u16_vec4(geometry::ordered(&joints, order), target);
+    let w = bin.floats(geometry::ordered(&weights, order), target, false);
+    (j, w)
 }
 
 fn mat4_quantized_key(m: &Mat4) -> [i64; 16] {
@@ -724,20 +726,6 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
 // Keep the public default camera export behavior unchanged.
 fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result<FileParts, String> {
     let clip = animation::Plan::new(scene)?;
-    // glTF stores one normal per vertex. Only visible geometry without
-    // authored normals needs split corners. Share the exact same split
-    // mesh between geometry and skin accessors, including instances.
-    let mut split = HashMap::new();
-    for obj in scene.objects.values().filter(|obj| obj.visible) {
-        if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
-            if !mesh.source_normals || mesh.normals.len() != mesh.positions.len() {
-                split
-                    .entry(obj.mesh_id.as_str())
-                    .or_insert_with(|| mesh.with_split_corner_normals().0);
-            }
-        }
-    }
-    let mesh_for = |id: &str| split.get(id).or_else(|| scene.meshes.get(id));
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::default();
     let mut extensions_used = BTreeSet::<String>::new();
@@ -907,7 +895,7 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     }
 
     // 4. Mesh deduplication caches & Skins
-    let mut base_geom_cache: HashMap<String, BaseGeomAccessors> = HashMap::new();
+    let mut base_geom_cache: HashMap<&str, BaseGeomAccessors> = HashMap::new();
     let mut skin_attr_cache: HashMap<(String, String, [i64; 16]), (usize, usize)> = HashMap::new();
     let mut meshes_json: Vec<Value> = Vec::new();
     // Deduplicate glTF mesh entries by (mesh_id, material_idx, optional skin_attr_accessors)
@@ -916,56 +904,16 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     let mut skins_json: Vec<Value> = Vec::new();
     let mut skin_cache: HashMap<(String, [i64; 16]), usize> = HashMap::new();
 
-    // Helper closure-style function to get or upload base geometry accessors (O(V) sharing)
-    let mut get_or_upload_base_geom = |mesh_id: &str, bin: &mut BinBuilder| -> Option<BaseGeomAccessors> {
-        if let Some(&cached) = base_geom_cache.get(mesh_id) {
-            return Some(cached);
-        }
-        let mesh = mesh_for(mesh_id)?;
-        if mesh.positions.is_empty() || mesh.indices.is_empty() {
-            return None;
-        }
-        let temp_mesh_normals;
-        let normals_slice: &[[f64; 3]] = if mesh.normals.len() == mesh.positions.len() {
-            &mesh.normals
-        } else {
-            temp_mesh_normals = mesh.generated_normals();
-            &temp_mesh_normals
-        };
-
-        let positions = mesh
-            .positions
-            .iter()
-            .map(|&p| z_to_y(p).map(|x| (x * unit_scale) as f32));
-        let normals = normals_slice.iter().map(|&n| {
-            let v = Vec3::from_array(z_to_y(n)).normalized();
-            if v.length_sq() > 1e-12 {
-                [v.x as f32, v.y as f32, v.z as f32]
-            } else {
-                [0.0, 1.0, 0.0]
+    // Only later smooth skins can need the source vertex order again.
+    // Keep it through the last such instance, even if a rigid one came first.
+    let mut skin_sources = HashMap::<&str, (usize, Option<Vec<u32>>)>::new();
+    if !scene.rigs.is_empty() {
+        for (offset, (_, obj, _)) in ordered_objects.iter().enumerate() {
+            if obj.visible && obj.rig_attach.as_ref().is_some_and(|a| a.bone_name.is_none()) {
+                skin_sources.insert(&obj.mesh_id, (offset, None));
             }
-        });
-        let target = Some(TARGET_ARRAY_BUFFER);
-        let pos_acc = bin.floats(positions, target, true);
-        let norm_acc = bin.floats(normals, target, false);
-        let mut upload_uv = |uvs: &[[f64; 2]]| {
-            (uvs.len() == mesh.positions.len())
-                .then(|| bin.floats(uvs.iter().map(|&uv| uv.map(|x| x as f32)), target, false))
-        };
-        let uv_acc = upload_uv(&mesh.uvs);
-        let uv1_acc = upload_uv(&mesh.extra_uvs);
-        let idx_acc = bin.push_indices(&mesh.indices, mesh.positions.len());
-
-        let accs = BaseGeomAccessors {
-            position: pos_acc,
-            normal: norm_acc,
-            texcoord: uv_acc,
-            texcoord1: uv1_acc,
-            indices: idx_acc,
-        };
-        base_geom_cache.insert(mesh_id.to_string(), accs);
-        Some(accs)
-    };
+        }
+    }
 
     // 5. Allocate object nodes
     let mut obj_node_map = HashMap::with_capacity(ordered_objects.len());
@@ -1040,6 +988,16 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             AttachMode::Standard
         };
 
+        // A skin's joint and weight accessors precede the base geometry.
+        // Resolve the shared split once at the first visible use.
+        let mesh_id = obj.mesh_id.as_str();
+        let mesh = scene
+            .meshes
+            .get(mesh_id)
+            .filter(|m| obj.visible && !m.positions.is_empty() && !m.indices.is_empty());
+        let split = mesh
+            .filter(|_| !base_geom_cache.contains_key(mesh_id))
+            .and_then(|m| m.split_corner_normals(geometry::encode_normal));
         let mut skin_attr_accs: Option<(usize, usize)> = None;
         let mut skin_idx_for_node: Option<usize> = None;
 
@@ -1094,74 +1052,79 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
                 });
                 skin_idx_for_node = Some(skin_idx);
 
-                if obj.visible {
-                    if let Some(mesh) = mesh_for(&obj.mesh_id) {
-                        if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
-                            let rig = &scene.rigs[rig_id];
-                            let attr_key = if mesh.skin_joints.len() == mesh.positions.len()
-                                && mesh.skin_weights.len() == mesh.positions.len()
-                            {
-                                (obj.mesh_id.clone(), rig_id.clone(), [0i64; 16])
-                            } else {
-                                (obj.mesh_id.clone(), rig_id.clone(), mat_key)
-                            };
-                            let accs = *skin_attr_cache.entry(attr_key).or_insert_with(|| {
-                                let (j, w) = compute_smooth_skin_weights(mesh, &obj_world_hb, rig);
-                                let j_acc = bin.push_u16_vec4(&j, Some(TARGET_ARRAY_BUFFER));
-                                let w_acc = bin.floats(w.into_iter(), Some(TARGET_ARRAY_BUFFER), false);
-                                (j_acc, w_acc)
-                            });
-                            skin_attr_accs = Some(accs);
-                        }
-                    }
+                if let Some(mesh) = mesh {
+                    let rig = &scene.rigs[rig_id];
+                    let attr_key = if mesh.skin_joints.len() == mesh.positions.len()
+                        && mesh.skin_weights.len() == mesh.positions.len()
+                    {
+                        (obj.mesh_id.clone(), rig_id.clone(), [0i64; 16])
+                    } else {
+                        (obj.mesh_id.clone(), rig_id.clone(), mat_key)
+                    };
+                    let accs = *skin_attr_cache.entry(attr_key).or_insert_with(|| {
+                        let order = split
+                            .as_ref()
+                            .map(|s| s.source.as_slice())
+                            .or_else(|| skin_sources.get(mesh_id)?.1.as_deref());
+                        upload_skin(&mut bin, mesh, order, &obj_world_hb, rig)
+                    });
+                    skin_attr_accs = Some(accs);
                 }
             }
         }
 
         // Attach mesh primitive (deduplicated O(V)!)
-        if obj.visible {
-            if let Some(base_accs) = get_or_upload_base_geom(&obj.mesh_id, &mut bin) {
-                let mesh_cache_key = (obj.mesh_id.clone(), mat_idx, skin_attr_accs);
-                let gltf_mesh_idx = *gltf_mesh_cache.entry(mesh_cache_key).or_insert_with(|| {
-                    let mut attrs = Map::new();
-                    attrs.insert("POSITION".to_string(), json!(base_accs.position));
-                    attrs.insert("NORMAL".to_string(), json!(base_accs.normal));
-                    if let Some(uv) = base_accs.texcoord {
-                        attrs.insert("TEXCOORD_0".to_string(), json!(uv));
-                    }
-                    if let Some(uv) = base_accs.texcoord1 {
-                        attrs.insert("TEXCOORD_1".to_string(), json!(uv));
-                    }
-                    if let Some((j_acc, w_acc)) = skin_attr_accs {
-                        attrs.insert("JOINTS_0".to_string(), json!(j_acc));
-                        attrs.insert("WEIGHTS_0".to_string(), json!(w_acc));
-                    }
-
-                    let mut prim = Map::new();
-                    prim.insert("attributes".to_string(), Value::Object(attrs));
-                    prim.insert("indices".to_string(), json!(base_accs.indices));
-                    if let Some(mi) = mat_idx {
-                        prim.insert("material".to_string(), json!(mi));
-                    }
-
-                    let idx = meshes_json.len();
-                    let mut entry = json!({
-                        "name": obj.mesh_id,
-                        "primitives": [Value::Object(prim)]
-                    });
-                    if mat_idx.is_some_and(|i| materials_json[i].get("extras").is_some()) {
-                        if let Some(extra) = mesh_for(&obj.mesh_id).and_then(procedural::mesh_extras) {
-                            entry["extras"] = extra;
-                        }
-                    }
-                    meshes_json.push(entry);
-                    idx
-                });
-
-                nodes_json[node_idx].insert("mesh".to_string(), json!(gltf_mesh_idx));
-                if let Some(s_idx) = skin_idx_for_node {
-                    nodes_json[node_idx].insert("skin".to_string(), json!(s_idx));
+        if let Some(mesh) = mesh {
+            let base_accs = *base_geom_cache.entry(mesh_id).or_insert_with(|| {
+                let (base, source) = geometry::upload(&mut bin, mesh, split, unit_scale);
+                if let Some((_, saved)) = skin_sources.get_mut(mesh_id) {
+                    *saved = source;
                 }
+                base
+            });
+            if skin_sources.get(mesh_id).is_some_and(|(last, _)| *last == offset) {
+                skin_sources.remove(mesh_id);
+            }
+            let mesh_cache_key = (obj.mesh_id.clone(), mat_idx, skin_attr_accs);
+            let gltf_mesh_idx = *gltf_mesh_cache.entry(mesh_cache_key).or_insert_with(|| {
+                let mut attrs = Map::new();
+                attrs.insert("POSITION".to_string(), json!(base_accs.position));
+                attrs.insert("NORMAL".to_string(), json!(base_accs.normal));
+                if let Some(uv) = base_accs.texcoord {
+                    attrs.insert("TEXCOORD_0".to_string(), json!(uv));
+                }
+                if let Some(uv) = base_accs.texcoord1 {
+                    attrs.insert("TEXCOORD_1".to_string(), json!(uv));
+                }
+                if let Some((j_acc, w_acc)) = skin_attr_accs {
+                    attrs.insert("JOINTS_0".to_string(), json!(j_acc));
+                    attrs.insert("WEIGHTS_0".to_string(), json!(w_acc));
+                }
+
+                let mut prim = Map::new();
+                prim.insert("attributes".to_string(), Value::Object(attrs));
+                prim.insert("indices".to_string(), json!(base_accs.indices));
+                if let Some(mi) = mat_idx {
+                    prim.insert("material".to_string(), json!(mi));
+                }
+
+                let idx = meshes_json.len();
+                let mut entry = json!({
+                    "name": obj.mesh_id,
+                    "primitives": [Value::Object(prim)]
+                });
+                if mat_idx.is_some_and(|i| materials_json[i].get("extras").is_some()) {
+                    if let Some(extra) = procedural::mesh_extras(mesh) {
+                        entry["extras"] = extra;
+                    }
+                }
+                meshes_json.push(entry);
+                idx
+            });
+
+            nodes_json[node_idx].insert("mesh".to_string(), json!(gltf_mesh_idx));
+            if let Some(s_idx) = skin_idx_for_node {
+                nodes_json[node_idx].insert("skin".to_string(), json!(s_idx));
             }
         }
     }
@@ -1176,8 +1139,6 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             nodes_json[p_node].insert("children".to_string(), json!(ch));
         }
     }
-
-    drop(split);
 
     // 6. Export Animations
     let mut anim_samplers: Vec<Value> = Vec::new();
