@@ -2962,57 +2962,7 @@ impl SceneSession {
             }
 
             // === Animation Verbs ===
-            "anim" => {
-                let target_id = a.str_or(0, "target", "")?;
-                let (f0, f1) = a
-                    .frames(1)
-                    .ok_or("anim requires frame range start..end")?
-                    .as_range("anim")?;
-                let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
-                self.extend_timeline(f1);
-
-                let base_tr = self
-                    .scene
-                    .objects
-                    .get(&target_id)
-                    .map(|o| o.transform)
-                    .unwrap_or_default();
-                if let Some(mv) = a.kw.get("move") {
-                    let d = mv.as_vec3("move")?;
-                    let p0 = base_tr.translation;
-                    let p1 = [p0[0] + d[0], p0[1] + d[1], p0[2] + d[2]];
-                    self.push_track(&target_id, AnimChannel::Translation, f0, p0, f1, p1, ease);
-                }
-                if let Some(to_p) = a.kw.get("to_pos") {
-                    let p0 =
-                        a.kw.get("from_pos")
-                            .map(|v| v.as_vec3("from_pos"))
-                            .transpose()?
-                            .unwrap_or(base_tr.translation);
-                    let p1 = to_p.as_vec3("to_pos")?;
-                    self.push_track(&target_id, AnimChannel::Translation, f0, p0, f1, p1, ease);
-                }
-                if let Some(rv) = a.kw.get("rot") {
-                    let d = rv.as_vec3("rot")?;
-                    let r0 =
-                        a.kw.get("from_rot")
-                            .map(|v| v.as_vec3("from_rot"))
-                            .transpose()?
-                            .unwrap_or(base_tr.rotation_deg);
-                    let r1 = [r0[0] + d[0], r0[1] + d[1], r0[2] + d[2]];
-                    self.push_track(&target_id, AnimChannel::RotationDeg, f0, r0, f1, r1, ease);
-                }
-                if let Some(sv) = a.kw.get("scale") {
-                    let s1 = sv.as_vec3("scale")?;
-                    let s0 =
-                        a.kw.get("from_scale")
-                            .map(|v| v.as_vec3("from_scale"))
-                            .transpose()?
-                            .unwrap_or(base_tr.scale);
-                    self.push_track(&target_id, AnimChannel::Scale, f0, s0, f1, s1, ease);
-                }
-                Ok(Value::Unit)
-            }
+            "anim" => self.animate_object(&a, raw_args.len()),
             "turntable" => {
                 let target_id = a.str_or(0, "target", "")?;
                 let (f0, f1) = a

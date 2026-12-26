@@ -320,7 +320,8 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
     Editing a span replaces its interior keys on that channel. Adjacent legs
     share the previous endpoint. Other channels keep their keys.
 - `anim(obj, 0..60, move=(0,0,1), rot=(0,0,180), scale=(1.2,1.2,1.2), ease="cubic_in_out")`
-  - `move=` / `rot=` are offsets from the object's **rest** transform, not from the end of an earlier `anim`; `scale=` is the end scale.
+  - `move=` and `rot=` are offsets from the object's **rest** transform or the explicit `from_pos=` and `from_rot=`. Use `to_pos=`, `to_rot=` (Euler degrees) and `to_scale=` for absolute endpoints. `scale=` also sets the end scale. Choose one endpoint per channel.
+  - For a continuous turn followed by a stop, use `anim(b,0..24,from_rot=(0,0,30),to_rot=(0,0,390),ease="linear")`. A single key such as `anim(b,frame=24,to_scale=0)` can collapse the part. Define the object before using `anim`. Misspelled channels, missing endpoints and conflicting options are errors.
   - To chain moves, give each leg absolute positions:
     `anim(b, 0..40, to_pos=(1,0,0), ease="linear")` then `anim(b, 40..60, from_pos=(1,0,0), to_pos=(1,0,0.5), ease="linear")` (also `from_rot=`, `from_scale=`).
 - Easing: `linear`, `ease_in`, `ease_out`, `ease_in_out`, `cubic_in_out`, `spring`, `bounce`, `step`

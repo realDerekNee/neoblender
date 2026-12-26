@@ -46,6 +46,36 @@ impl Index {
 }
 
 impl EvalArgs {
+    fn leg(
+        &self,
+        rest: [f64; 3],
+        from: &str,
+        short: &str,
+        absolute: &str,
+    ) -> Result<Option<([f64; 3], [f64; 3])>, String> {
+        let key = match (self.kw.contains_key(short), self.kw.contains_key(absolute)) {
+            (true, true) => return Err(format!("anim: choose either {short} or {absolute}")),
+            (true, false) => short,
+            (false, true) => absolute,
+            (false, false) if self.kw.contains_key(from) => {
+                return Err(format!("anim: {from} requires {short} or {absolute}"))
+            }
+            (false, false) => return Ok(None),
+        };
+        let start = self.kw.get(from).map(|v| v.as_vec3(from)).transpose()?.unwrap_or(rest);
+        let value = self.kw[key].as_vec3(key)?;
+        // move and rot are offsets. Both spellings of scale are targets.
+        let end = if matches!(key, "move" | "rot") {
+            std::array::from_fn(|i| start[i] + value[i])
+        } else {
+            value
+        };
+        if !start.into_iter().chain(end).all(f64::is_finite) {
+            return Err(format!("anim: {key} needs finite endpoints"));
+        }
+        Ok(Some((start, end)))
+    }
+
     pub(super) fn frames(&self, index: usize) -> Option<&Value> {
         self.kw
             .get("frames")
@@ -85,6 +115,91 @@ impl EvalArgs {
 }
 
 impl SceneSession {
+    // Parse every requested channel before touching the timeline. A typo
+    // in one component must not silently produce a partial animation.
+    pub(super) fn animate_object(&mut self, a: &EvalArgs, argc: usize) -> Result<Value, String> {
+        if argc != a.pos.len() + a.kw.len() {
+            return Err("anim: duplicate named argument".into());
+        }
+        if let Some(key) =
+            a.kw.keys()
+                .filter(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "target"
+                            | "frame"
+                            | "frames"
+                            | "interpolation"
+                            | "ease"
+                            | "move"
+                            | "from_pos"
+                            | "to_pos"
+                            | "rot"
+                            | "from_rot"
+                            | "to_rot"
+                            | "scale"
+                            | "from_scale"
+                            | "to_scale"
+                    )
+                })
+                .min()
+        {
+            return Err(format!(
+                "anim: unknown argument '{key}'. Use move, rot, scale, to_pos, to_rot or to_scale"
+            ));
+        }
+        if a.pos.len() > 2 || !a.pos.is_empty() && a.kw.contains_key("target") {
+            return Err("anim: expected one target and one frame or range before named arguments".into());
+        }
+        let time_count = [
+            a.pos.len() == 2,
+            a.kw.contains_key("frame"),
+            a.kw.contains_key("frames"),
+        ]
+        .into_iter()
+        .filter(|b| *b)
+        .count();
+        if time_count != 1 {
+            return Err("anim: specify exactly one frame or range (start..end, frame= or frames=)".into());
+        }
+        let target = a.str_or(0, "target", "")?;
+        let rest = self
+            .scene
+            .objects
+            .get(&target)
+            .ok_or_else(|| format!("anim: unknown object '{target}'"))?
+            .transform;
+        let (f0, f1) = a.frames(1).unwrap().as_range("anim")?;
+        if a.kw.contains_key("interpolation") && a.kw.contains_key("ease") {
+            return Err("anim: choose either interpolation or ease".into());
+        }
+        let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
+        let channels = [
+            (
+                AnimChannel::Translation,
+                a.leg(rest.translation, "from_pos", "move", "to_pos")?,
+            ),
+            (
+                AnimChannel::RotationDeg,
+                a.leg(rest.rotation_deg, "from_rot", "rot", "to_rot")?,
+            ),
+            (
+                AnimChannel::Scale,
+                a.leg(rest.scale, "from_scale", "scale", "to_scale")?,
+            ),
+        ];
+        if channels.iter().all(|(_, leg)| leg.is_none()) {
+            return Err("anim: expected move, rot, scale, to_pos, to_rot or to_scale".into());
+        }
+        self.extend_timeline(f1);
+        for (channel, leg) in channels {
+            if let Some((start, end)) = leg {
+                self.push_track(&target, channel, f0, start, f1, end, ease);
+            }
+        }
+        Ok(Value::Unit)
+    }
+
     pub(super) fn ik_channel(&mut self, id: &str, tip: &str) -> Option<&mut u32> {
         let channel = AnimChannel::IkTarget {
             tip_bone: tip.to_owned(),
