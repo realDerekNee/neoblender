@@ -150,7 +150,7 @@ pub struct CameraSequence {
 
 impl CameraSequence {
     pub fn new(scene: Scene, opts: PathTraceOptions) -> Self {
-        let reuse = (opts.trace_device() == RenderDevice::Cpu || !gpu_backend_available())
+        let reuse = (opts.trace_device() == Ok(RenderDevice::Cpu) || !gpu_backend_available())
             && neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() != Ok("0")
             && crate::video::stable_movie_inputs(&scene);
         Self {
