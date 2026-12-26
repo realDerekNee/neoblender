@@ -116,6 +116,14 @@ to that request only. The returned bounds, spatial lint, still preview and
 unqualified checks use that pose. An explicit `expect(..., frame=...)` always
 wins. Temporal lint still samples the timeline.
 
+At a selected frame, object size, position, `measure --bounds`, spatial
+checks and automatic framing use the extrema of the posed vertices.
+This matters for a round part under rotation or a child of a scaled parent.
+A rotating cylinder no longer grows to fill the corners of its local box.
+Rigid animation can reuse projected bounds for translated copies. Repeated
+orientations of large meshes use a vertex index scoped to the scene or
+frame sampler. Deformed parts always use their skinned vertices.
+
 For native CLI and MCP deliveries, `--frame` or `frame` also poses static
 OBJ, binary STL and 3MF geometry, including skinning. The live viewer receives
 the matching geometry and camera metadata. GLB and USDA retain animation.

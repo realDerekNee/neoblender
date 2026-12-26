@@ -70,6 +70,32 @@ fn jumps_and_reverse_playback_match_full_evaluation() {
 }
 
 #[test]
+fn round_part_does_not_inflate_measurements_or_push_back_the_camera_on_rotation() {
+    let s = read(
+        r#"
+        wheel=cyl(1,.6,segs=64)
+        anim(wheel,0..8,rot=(0,0,360),ease="linear")
+        cam("c",frame=wheel,angle=(19,14))
+        expect("size",wheel,x=2,y=2,z=.6,tol=.000001)
+    "#,
+    );
+    let rest = evaluate_frame(&s.scene, 0.);
+    let mut sampler = FrameSampler::new(&s.scene);
+    let mut summary = neoblender_ir::SceneSummary::from_scene(&s.scene);
+    for t in [1., 0.5, 2., 5., 7., 0., 3.5] {
+        let ev = sampler.sample(t);
+        assert_eq!(s.verify_at(ev).unwrap().failed, 0);
+        summary.set_frame_bounds(ev);
+        let b = neoblender_kernel::measure_bounds(&s.scene, ev, "wheel").unwrap();
+        assert_eq!(summary.objects["wheel"].size, b.size);
+        assert_eq!(summary.bounds_max, b.max);
+        for (got, expected) in ev.camera_pos.iter().zip(rest.camera_pos) {
+            assert!((got - expected).abs() < 1e-9, "t={t}");
+        }
+    }
+}
+
+#[test]
 fn grouping_interleaved_checks_retains_order_results_and_selected_frame() {
     let s = read(
         r#"timeline(fps=24,frames=30)

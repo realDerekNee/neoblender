@@ -6,6 +6,8 @@ use neoblender_ir::{
 use std::collections::{BTreeMap, HashMap};
 
 mod bake;
+mod bounds;
+use bounds::RigidBounds;
 mod rig;
 pub use bake::{bake_ik_to_bone_tracks, scene_for_glb, try_scene_for_glb};
 pub use rig::RigAnimation;
@@ -19,6 +21,10 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
 /// Evaluate a frame with optional local bounds from the same mesh versions.
 /// Only rigid bounds may be reused. Skinning and all world transforms are dynamic.
 pub fn evaluate_frame_measured(scene: &Scene, frame: f64, measured: Option<&SceneObservation>) -> EvaluatedFrame {
+    evaluate_with_bounds(scene, frame, &mut RigidBounds::new(measured))
+}
+
+fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBounds<'s>) -> EvaluatedFrame {
     // Base transforms already live on the objects. Store only animated
     // overrides, avoiding a second map of every static part.
     let mut trs_override = HashMap::new();
@@ -66,9 +72,7 @@ pub fn evaluate_frame_measured(scene: &Scene, frame: f64, measured: Option<&Scen
     // 3b. Evaluate object constraints (LookAt, CopyLocation, CopyRotation, LimitLocation) in declaration order
     apply_object_constraints(&scene.constraints, &mut object_world);
 
-    // 4. Instanced objects share local bounds, never world or posed
-    // bounds. A frame-local cache cannot go stale after an in-place edit.
-    let mut local_bounds: HashMap<&str, Aabb> = HashMap::new();
+    // 4. Measure visible vertices after constraints and skinning.
     let mut object_aabb = BTreeMap::new();
     let mut scene_aabb = Aabb::EMPTY;
     for (id, obj) in &scene.objects {
@@ -83,15 +87,8 @@ pub fn evaluate_frame_measured(scene: &Scene, frame: f64, measured: Option<&Scen
                     aabb.expand_point(p);
                 }
                 aabb
-            } else if let Some(local) = measured.and_then(|m| m.local_bounds(&obj.mesh_id)) {
-                local.transform(wmat)
-            } else if scene.objects.len() == 1 || mesh.positions.len() < 32 {
-                mesh.aabb().transform(wmat)
             } else {
-                local_bounds
-                    .entry(&obj.mesh_id)
-                    .or_insert_with(|| mesh.aabb())
-                    .transform(wmat)
+                bounds.get(&obj.mesh_id, mesh, wmat)
             };
             if aabb.is_valid() {
                 scene_aabb = scene_aabb.merge(&aabb);
@@ -157,7 +154,7 @@ fn apply_trs(t: &mut Transform, channel: &AnimChannel, value: [f64; 3]) {
 pub struct FrameSampler<'s> {
     scene: &'s Scene,
     current: Option<EvaluatedFrame>,
-    measured: Option<&'s SceneObservation>,
+    bounds: RigidBounds<'s>,
     plan: std::cell::OnceCell<Option<IndependentTracks<'s>>>,
 }
 
@@ -169,12 +166,12 @@ struct IndependentTracks<'s> {
 struct MovingPart<'s> {
     id: &'s str,
     obj: &'s SceneObject,
-    bounds: Option<Aabb>,
+    mesh: Option<&'s TriMesh>,
     tracks: Vec<&'s AnimTrack>,
 }
 
 impl<'s> IndependentTracks<'s> {
-    fn prepare(scene: &'s Scene, first: &EvaluatedFrame, measured: Option<&SceneObservation>) -> Option<Self> {
+    fn prepare(scene: &'s Scene, first: &EvaluatedFrame) -> Option<Self> {
         // Track order matters when a single channel occurs more than once.
         let mut affected: BTreeMap<&str, Vec<&AnimTrack>> = BTreeMap::new();
         for track in &scene.animations {
@@ -211,21 +208,12 @@ impl<'s> IndependentTracks<'s> {
             if obj.parent.is_some() || obj.rig_attach.is_some() {
                 return None;
             }
-            let bounds = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible).map(|mesh| {
-                measured
-                    .and_then(|m| m.local_bounds(&obj.mesh_id))
-                    .unwrap_or_else(|| mesh.aabb())
-            });
-            moving.push(MovingPart {
-                id,
-                obj,
-                bounds,
-                tracks,
-            });
+            let mesh = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible);
+            moving.push(MovingPart { id, obj, mesh, tracks });
         }
         Some(Self { fixed, moving })
     }
-    fn update(&self, scene: &Scene, ev: &mut EvaluatedFrame, f: f64) {
+    fn update(&self, scene: &Scene, ev: &mut EvaluatedFrame, f: f64, bounds: &mut RigidBounds<'s>) {
         ev.frame = f;
         if scene.animations.is_empty() {
             return;
@@ -234,7 +222,7 @@ impl<'s> IndependentTracks<'s> {
         for &MovingPart {
             id,
             obj,
-            bounds,
+            mesh,
             ref tracks,
         } in &self.moving
         {
@@ -246,8 +234,8 @@ impl<'s> IndependentTracks<'s> {
             }
             let m = t.to_mat4();
             *ev.object_world.get_mut(id).unwrap() = m;
-            if let Some(bb) = bounds {
-                let b = bb.transform(&m);
+            if let Some(mesh) = mesh {
+                let b = bounds.get(&obj.mesh_id, mesh, &m);
                 if b.is_valid() {
                     ev.scene_aabb = ev.scene_aabb.merge(&b);
                     if let Some(prev) = ev.object_aabb.get_mut(id) {
@@ -274,7 +262,7 @@ impl<'s> FrameSampler<'s> {
     pub(crate) fn with_measurements(scene: &'s Scene, measured: Option<&'s SceneObservation>) -> Self {
         Self {
             scene,
-            measured,
+            bounds: RigidBounds::new(measured),
             current: None,
             plan: std::cell::OnceCell::new(),
         }
@@ -282,14 +270,14 @@ impl<'s> FrameSampler<'s> {
     pub fn sample(&mut self, frame: f64) -> &EvaluatedFrame {
         let current = self
             .current
-            .get_or_insert_with(|| evaluate_frame_measured(self.scene, frame, self.measured));
+            .get_or_insert_with(|| evaluate_with_bounds(self.scene, frame, &mut self.bounds));
         if current.frame != frame {
             match self
                 .plan
-                .get_or_init(|| IndependentTracks::prepare(self.scene, current, self.measured))
+                .get_or_init(|| IndependentTracks::prepare(self.scene, current))
             {
-                Some(plan) => plan.update(self.scene, current, frame),
-                None => *current = evaluate_frame_measured(self.scene, frame, self.measured),
+                Some(plan) => plan.update(self.scene, current, frame, &mut self.bounds),
+                None => *current = evaluate_with_bounds(self.scene, frame, &mut self.bounds),
             }
         }
         current
@@ -301,22 +289,27 @@ impl<'s> FrameSampler<'s> {
 /// For long clips, stream through [`FrameSampler`] instead.
 pub fn sample_timeline_frames(scene: &Scene, count_override: Option<usize>) -> Vec<EvaluatedFrame> {
     let timeline = scene.timeline;
-    let mut frames = vec![evaluate_frame(scene, f64::from(timeline.start_frame))];
+    let mut bounds = RigidBounds::default();
+    let mut frames = vec![evaluate_with_bounds(
+        scene,
+        f64::from(timeline.start_frame),
+        &mut bounds,
+    )];
     if count_override.unwrap_or_else(|| timeline.frame_count() as usize) <= 1 {
         return frames;
     }
-    let plan = IndependentTracks::prepare(scene, &frames[0], None);
+    let plan = IndependentTracks::prepare(scene, &frames[0]);
     let mut push = |time| {
         // A materialized frame must own its maps. Copying them is cheaper
         // than resolving unchanged ancestors and scanning meshes again.
         let next = if let Some(plan) = &plan {
             let mut f = frames[0].clone();
-            plan.update(scene, &mut f, time);
+            plan.update(scene, &mut f, time, &mut bounds);
             f
         } else if time == frames[0].frame {
             frames[0].clone()
         } else {
-            evaluate_frame(scene, time)
+            evaluate_with_bounds(scene, time, &mut bounds)
         };
         frames.push(next);
     };
@@ -994,6 +987,72 @@ mod tests {
     }
 
     #[test]
+    fn frame_samplers_keep_rotating_mesh_and_parented_child_tight() {
+        let mut scene = Scene::new();
+        scene.timeline.end_frame = 9;
+        scene.meshes.insert("shape".into(), crate::make_sphere(1., 127, 79));
+        let root = SceneObject {
+            id: "hub".into(),
+            mesh_id: "shape".into(),
+            material_id: "gold".into(),
+            transform: Transform {
+                scale: [1., 0.3, 0.85],
+                ..Default::default()
+            },
+            visible: true,
+            collection: "all".into(),
+            tags: vec![],
+            parent: None,
+            rig_attach: None,
+        };
+        scene.objects.insert(root.id.clone(), root.clone());
+        scene.animations.push(AnimTrack {
+            target_id: root.id.clone(),
+            channel: AnimChannel::RotationDeg,
+            keyframes: vec![
+                Keyframe {
+                    frame: 0.,
+                    value: [0.; 3],
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    frame: 9.,
+                    value: [140., -25., 460.],
+                    easing: Easing::Linear,
+                },
+            ],
+        });
+        for hierarchy in [false, true] {
+            if hierarchy {
+                let mut child = root.clone();
+                child.id = "child".into();
+                child.parent = Some(root.id.clone());
+                child.transform.rotation_deg = [0., 33., 19.];
+                child.transform.translation = [1.5, 0.2, -2.];
+                scene.objects.insert(child.id.clone(), child);
+            }
+            let check = |ev: &EvaluatedFrame| {
+                let mut total = Aabb::EMPTY;
+                for (id, world) in &ev.object_world {
+                    let observed = ev.object_aabb[id];
+                    let expected = scene.meshes["shape"].transformed_aabb(world);
+                    assert_eq!(observed, expected);
+                    total = total.merge(&expected);
+                }
+                assert_eq!(total, ev.scene_aabb);
+            };
+            let mut sampler = FrameSampler::new(&scene);
+            for t in [0., 1., 7.25, 4.5, 8., 0.5, 0., 2.] {
+                check(&evaluate_frame(&scene, t));
+                check(sampler.sample(t));
+            }
+            for ev in sample_timeline_frames(&scene, None) {
+                check(&ev);
+            }
+        }
+    }
+
+    #[test]
     fn shared_bounds_follow_each_transform_and_in_place_edit() {
         let mut scene = Scene::new();
         let mut mesh = TriMesh::default();
@@ -1025,7 +1084,10 @@ mod tests {
             assert_eq!(ev.object_aabb.len(), 2);
             let mut expected = Aabb::EMPTY;
             for id in ["one", "two"] {
-                let bounds = scene.meshes["shape"].aabb().transform(&ev.object_world[id]);
+                let mut bounds = Aabb::EMPTY;
+                for &p in &scene.meshes["shape"].positions {
+                    bounds.expand_point(ev.object_world[id].transform_point(Vec3::from_array(p)));
+                }
                 assert_eq!(ev.object_aabb[id], bounds);
                 expected = expected.merge(&bounds);
             }
