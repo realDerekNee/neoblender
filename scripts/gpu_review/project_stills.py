@@ -6,6 +6,8 @@ import re
 import shutil
 import statistics
 import tempfile
+import time
+import subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -68,10 +70,32 @@ class SingleWorker:
         return log
 
 
+def before_native(out, sample, seconds=120):
+    """Look for a low-load opening outside the lease. Never hold a place while waiting."""
+    start = time.monotonic()
+    samples = []
+    while time.monotonic() - start < seconds:
+        p.check_space(out)
+        samples.append(sample())
+        if len(samples) >= 4 and max(samples[-4:]) <= 35:
+            break
+        time.sleep(1)
+    return samples
+
+
+def load_percent():
+    detail = subprocess.check_output(['/usr/sbin/ioreg', '-r', '-c', 'AGXAccelerator', '-d', '1'], text=True)
+    return int(re.search(r'"Device Utilization %"=(\d+)', detail)[1])
+
+
 class SceneQueue(p.CheckedQueue):
     @contextmanager
     def take(self, label):
         visual = self.report["phase"] == "capture"
+        if visual and label.endswith("-candidate"):
+            # Cycles and scene export may have taken minutes. Recheck the
+            # desktop now, before requesting a new place in the FIFO.
+            self.report["pre_candidate_load_pct"] = before_native(self.out, load_percent)
         done = False
         try:
             with super().take(label) as t:

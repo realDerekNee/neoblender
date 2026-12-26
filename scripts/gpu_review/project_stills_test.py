@@ -10,6 +10,14 @@ import project_stills as s
 
 
 class ProjectStills(unittest.TestCase):
+    def test_candidate_window_is_contiguous_and_outside_ticket(self):
+        sample = iter([99, 9, 8, 100, 35, 18, 22, 1, 77])
+        with patch.object(s.time, "sleep") as wait, patch.object(s.p, "check_space") as space:
+            self.assertEqual(s.before_native(self.root, sample.__next__), [99,9,8,100,35,18,22,1])
+        self.assertEqual(wait.call_count, 7)
+        self.assertEqual(space.call_count, 8)
+        self.assertEqual(next(sample), 77)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
