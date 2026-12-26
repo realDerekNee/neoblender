@@ -101,6 +101,18 @@ fn build_aliases(mut out: Vec<AliasEntry>, sum: f64) -> Vec<AliasEntry> {
     out
 }
 
+// Each Sobol coordinate lies on a 2^-24 grid. A 4096 x 2048 map
+// consumes 23 bits just for the index, leaving only 0 and 0.5 as
+// thresholds. Refine before scaling so even an 8K map can reach every
+// bucket. Round only the within-bucket fraction to f32.
+#[inline]
+fn alias_position(n: usize, coarse: f32, extra: f32) -> (usize, f32) {
+    let u = f64::from(coarse) + f64::from(extra) * (1. / 16_777_216.);
+    let scaled = u * n as f64;
+    let index = (scaled as usize).min(n - 1);
+    (index, ((scaled - index as f64) as f32).clamp(0., 1.))
+}
+
 #[derive(Clone)]
 pub struct EnvMap {
     pub width: usize,
@@ -430,7 +442,14 @@ impl EnvMap {
 
     /// Importance-sample a direction in O(1) via the flat 2D Vose alias table.
     /// Returns (direction, radiance, pdf in solid angle).
+    /// For 24-bit uniform draws use [Self::sample_refined] on large maps.
     pub fn sample(&self, u1: f32, u2: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+        self.sample_refined(u1, u2, 0.)
+    }
+
+    /// Sample with three 24-bit uniform coordinates in [0, 1). An
+    /// independent third coordinate refines the bucket and alias decision.
+    pub fn sample_refined(&self, u1: f32, u2: f32, extra: f32) -> Option<([f32; 3], [f32; 3], f32)> {
         if self.is_black() {
             return None;
         }
@@ -444,10 +463,7 @@ impl EnvMap {
         }
         let w = self.width;
         let h = self.height;
-        let n = self.alias.len();
-        let scaled = u1 * n as f32;
-        let idx = (scaled as usize).min(n - 1);
-        let rem = (scaled - idx as f32).clamp(0.0, 1.0);
+        let (idx, rem) = alias_position(self.alias.len(), u1, extra);
         let e = self.alias[idx];
         let (k, fx) = if rem < e.prob {
             let f = if e.prob > 0.0 {
@@ -1149,6 +1165,18 @@ mod tests {
         }
         let solid = EnvMap::finish(1, 1, vec![[0.5; 3]], 2., Some([0.5; 3]));
         assert_eq!(solid.eval_pdf([0., 0., -1.]), ([1.; 3], 1. / (4. * PI)));
+    }
+
+    #[test]
+    fn large_world_draws_reach_adjacent_buckets_and_fractional_thresholds() {
+        // Probe near the final bucket without allocating a large map.
+        let coarse = 1. - 1. / 16_777_216.;
+        let n = 4096 * 2048;
+        assert_eq!(alias_position(n, coarse, 0.25), (n - 1, 0.625));
+        assert_eq!(alias_position(n, coarse, 0.75), (n - 1, 0.875));
+        let n = 8192 * 4096;
+        assert_eq!(alias_position(n, coarse, 0.125), (n - 2, 0.25));
+        assert_eq!(alias_position(n, coarse, 0.625), (n - 1, 0.25));
     }
 
     #[test]

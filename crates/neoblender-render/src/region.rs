@@ -14,8 +14,8 @@
 //!   per convergence check. Window edges are aligned to the UNet's 16-pixel pooling grid;
 //! * the denoiser runs at the full frame's input scale (its autoexposure, which is measured over the whole
 //!   frame), taken from the record kept of the last render ([`remember`]);
-//! * the display transform is per pixel. Bloom spreads light over the whole frame, so scenes with bloom are
-//!   refused.
+//! * the display transform is per pixel. The subsequent look gets its own margin for chromatic
+//!   aberration, halation and grain. Bloom spreads light over the whole frame, so scenes with bloom are refused.
 //!
 //! Records: after every still path-trace the CLI and MCP call [`remember`], which keeps a small JSON file
 //! (`<cache>/renders/<pixel hash>.json`: size, samples, view, camera, device, denoiser and its input scale). A region
@@ -210,6 +210,11 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "transparent": background.is_transparent().then_some(true),
         "contact_shadow": background.contact_shadow().map(|s| s.parameters()),
         "max_bounces": opts.max_bounces.max(1),
+        // Explicit scene settings affect transport across the entire
+        // frame. Imported Cycles values take precedence over DSL pins.
+        "cycles": scene.cycles,
+        "render_settings": (scene.cycles.is_none() && !scene.render_settings.is_default())
+            .then_some(scene.render_settings),
         "denoise": denoise,
         "view": format!("{:?}", opts.view),
         "agx_profile": crate::tonemap::agx_profile(opts.view),
@@ -220,6 +225,10 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
             && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(crate::pathtracer::defocus::REVISION),
         "camera": [eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z,
                    cam.fov_y_rad(aspect), cam.dof_fstop.unwrap_or(0.0), cam.dof_focus_dist.unwrap_or(0.0)],
+        // Equal fields of view need not have the same aperture in scene
+        // units. An absent focus distance uses the target, not zero.
+        "thin_lens": cam.dof_fstop.filter(|fs| *fs > 0.0)
+            .map(|_| (cam.lens_mm, scene.units.to_meters_scale(), cam.dof_focus_dist)),
         // Frame-wide looks: a region with another look, haze or sky than its surroundings would show a seam.
         "look": scene.environment.look,
         "haze": scene.environment.haze,
@@ -313,6 +322,11 @@ fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
         (Some(Value::Array(x)), Some(Value::Array(y))) => {
             x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_value(Some(a), Some(b)))
         }
+        (Some(Value::Object(x)), Some(Value::Object(y))) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|b| same_value(Some(v), Some(b))))
+        }
         (a, b) => a == b,
     }
 }
@@ -334,6 +348,8 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("transparent", "film background (--transparent)"),
         ("contact_shadow", "contact shadow (--contact-shadow)"),
         ("max_bounces", "bounce limit"),
+        ("cycles", "Cycles integrator settings"),
+        ("render_settings", "render_settings(...)"),
         ("denoise", "denoising (--no-denoise)"),
         ("view", "view transform (--look)"),
         ("agx_profile", "AgX display table (NB_AGX_LUT)"),
@@ -341,6 +357,7 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("seed", "seed"),
         ("adaptive", "adaptive sampling (NB_ADAPTIVE)"),
         ("camera", "camera"),
+        ("thin_lens", "depth of field (lens, units or focus)"),
         ("look", "look(...)"),
         ("haze", "haze / ground fog"),
         ("sky", "sky (its sun or turbidity)"),
@@ -558,7 +575,12 @@ pub fn render_over_with_background(
         None if denoise => "metal-nn".into(),
         None => "none".into(),
     };
-    let border = background.border(scene, denoise);
+    let look = scene
+        .environment
+        .look
+        .as_ref()
+        .map_or(0, |l| crate::look::region_margin(l, w, h));
+    let border = background.border(scene, denoise).saturating_add(look);
     let checks = adaptive_checks(opts.samples.max(1), denoise);
     let defocus = if !now["defocus_revision"].is_null() && matches!(denoiser.as_str(), "atrous" | "guided") {
         crate::pathtracer::defocus::SUPPORT
@@ -808,6 +830,104 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn aligned_region_without_denoising_keeps_the_full_frames_grain() {
+        let mut scene = Scene::new();
+        scene.environment.camera_background = Some([0.18; 3]);
+        scene.environment.look = Some(neoblender_ir::LookSettings {
+            vignette: 0.,
+            chromatic: 0.,
+            halation: 0.,
+            grain: 1.,
+        });
+        let opts = PathTraceOptions {
+            width: 96,
+            height: 96,
+            samples: 1,
+            denoise: false,
+            view: crate::tonemap::ViewTransform::Standard,
+            device: RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let frame = neoblender_kernel::evaluate_frame(&scene, 0.);
+        let (full, stats) = FilmBackground::Scene.render(&scene, &frame, &opts).unwrap();
+        let out = std::env::temp_dir().join(format!("nb-region-grain-{}.png", std::process::id()));
+        full.save_png(&out).unwrap();
+        remember(&full, &scene, &frame, &opts, &stats);
+        // No accidental margin from alignment or adaptive sampling.
+        let patch = PixelRect {
+            x: 32,
+            y: 32,
+            w: 16,
+            h: 16,
+        };
+        let result = render_over(&scene, &frame, &opts, patch, &out, None).unwrap();
+        std::fs::remove_file(prev_path(&out)).unwrap();
+        std::fs::remove_file(out).unwrap();
+        assert_eq!(result.changed, 0);
+        assert!(result.window.w < opts.width && result.window.h < opts.height);
+    }
+
+    #[test]
+    fn region_requires_the_same_physical_lens_even_at_equal_fov() {
+        let opts = PathTraceOptions {
+            view: crate::tonemap::ViewTransform::Standard,
+            ..Default::default()
+        };
+        let frame = EvaluatedFrame::default();
+        let record = |scene: &Scene| settings(scene, &frame, &opts, FilmBackground::Scene);
+        let mut scene = Scene::new();
+        scene.cameras.push(neoblender_ir::Camera {
+            dof_fstop: Some(2.),
+            ..Default::default()
+        });
+        let full = record(&scene);
+        scene.units = neoblender_ir::Units::Millimeters;
+        let patch = record(&scene);
+        assert_eq!(full["camera"], patch["camera"]);
+        assert_eq!(setting_mismatches(&full, &patch).len(), 1);
+
+        scene.units = neoblender_ir::Units::Meters;
+        scene.cameras[0].lens_mm *= 2.;
+        scene.cameras[0].sensor_width_mm *= 2.;
+        assert_eq!(setting_mismatches(&full, &record(&scene)).len(), 1);
+
+        // The aperture is irrelevant for a pinhole.
+        scene.cameras[0].dof_fstop = None;
+        let pinhole = record(&scene);
+        scene.units = neoblender_ir::Units::Millimeters;
+        assert!(setting_mismatches(&pinhole, &record(&scene)).is_empty());
+    }
+
+    #[test]
+    fn region_matches_scene_transport_without_freezing_local_materials() {
+        let opts = PathTraceOptions {
+            view: crate::tonemap::ViewTransform::Standard,
+            ..Default::default()
+        };
+        let frame = EvaluatedFrame::default();
+        let record = |scene: &Scene| settings(scene, &frame, &opts, FilmBackground::Scene);
+        let mut scene = Scene::new();
+        let mut legacy = record(&scene);
+        legacy.as_object_mut().unwrap().remove("render_settings");
+        legacy.as_object_mut().unwrap().remove("cycles");
+        assert!(setting_mismatches(&legacy, &record(&scene)).is_empty());
+
+        scene.render_settings.clamp_indirect = Some(0.1);
+        let full = serde_json::from_str(&record(&scene).to_string()).unwrap();
+        scene.materials.get_mut("studio_clay").unwrap().roughness = 0.9;
+        assert!(setting_mismatches(&full, &record(&scene)).is_empty());
+        scene.render_settings.clamp_indirect = Some(10.);
+        assert_eq!(setting_mismatches(&full, &record(&scene)).len(), 1);
+
+        scene.cycles = Some(Default::default());
+        let full = record(&scene);
+        scene.render_settings.filter_glossy = Some(0.);
+        assert!(setting_mismatches(&full, &record(&scene)).is_empty());
+        scene.cycles.as_mut().unwrap().max_bounces = 1;
+        assert_eq!(setting_mismatches(&full, &record(&scene)).len(), 1);
     }
 
     #[test]

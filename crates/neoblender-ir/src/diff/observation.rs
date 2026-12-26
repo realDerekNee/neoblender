@@ -313,6 +313,15 @@ fn mesh_key(mesh: &TriMesh, shape: u64) -> u64 {
     }
     h.write_u64(mesh.smooth_angle_deg.to_bits());
     h.write_u8(mesh.source_normals as u8);
+    // Imported procedural materials use local-to-texture transforms even
+    // when the vertex positions, UVs and material are unchanged.
+    h.write_usize(mesh.texture_spaces.len());
+    for space in &mesh.texture_spaces {
+        h.write_u8(space.is_some() as u8);
+        if let Some(matrix) = space {
+            h.write(bytemuck::bytes_of(&matrix.cols));
+        }
+    }
     h.finish()
 }
 

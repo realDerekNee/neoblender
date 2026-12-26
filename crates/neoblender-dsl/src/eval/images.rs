@@ -208,8 +208,14 @@ fn image_file(path: &str) -> Result<String, String> {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" => neoblender_export::gltf_import::checked_image_path(p.to_owned())
-            .map(|abs| abs.to_string_lossy().into_owned()),
+        "png" | "jpg" | "jpeg" => {
+            let abs = neoblender_export::gltf_import::checked_image_path(p.to_owned())?;
+            let name = abs.to_string_lossy().into_owned();
+            // The format signature alone does not guarantee usable pixels.
+            // Fail before publishing the edit or exporting the encoded bytes.
+            neoblender_image::load_image_file(&name).map_err(|e| format!("cannot decode texture: {e}"))?;
+            Ok(name)
+        }
         "svg" => {
             let bytes = std::fs::read(p).map_err(|e| format!("cannot read the file ({e})"))?;
             rasterize_svg(path, &bytes)
@@ -221,12 +227,17 @@ fn image_file(path: &str) -> Result<String, String> {
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut h);
-    SVG_PIXELS.hash(&mut h);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    SVG_PIXELS.hash(&mut hasher);
     let dir = std::env::temp_dir().join("neoblender-svg");
-    let out: PathBuf = dir.join(format!("{:016x}.png", h.finish()));
-    if out.is_file() {
+    // The same SVG bytes may resolve a different image in another
+    // directory or after an in-place edit. Keep the pre-parse fast path
+    // for standalone shapes and text. Include actual raster pixels when
+    // a reference is possible (also for gzip-compressed SVG data).
+    let referenced = bytes.starts_with(&[0x1f, 0x8b]) || bytes.windows(4).any(|s| s == b"href");
+    let mut out: PathBuf = dir.join(format!("{:016x}.png", hasher.finish()));
+    if !referenced && out.is_file() {
         return Ok(out.to_string_lossy().into_owned());
     }
     let mut opt = resvg::usvg::Options::default();
@@ -235,12 +246,36 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     }
     // System fonts, loaded once per process when text first needs them.
     static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
+    // usvg skips unresolved images and resvg can skip broken raster data.
+    // An incomplete label must not become a successful cached material.
+    use resvg::usvg::{ImageHrefResolver, ImageKind};
+    let failure = std::sync::OnceLock::new();
+    let check = |source: &str, image: Option<ImageKind>| {
+        let result = match &image {
+            Some(ImageKind::PNG(data) | ImageKind::JPEG(data)) => neoblender_image::decode_image(data).map(|_| ()),
+            None => Err("missing or unsupported image".into()),
+            Some(_) => Ok(()),
+        };
+        if let Err(reason) = result {
+            failure.get_or_init(|| format!("cannot load SVG image '{source}': {reason}"));
+            return None;
+        }
+        image
+    };
+    let string = ImageHrefResolver::default_string_resolver();
+    let data = ImageHrefResolver::default_data_resolver();
     let resolvers = resvg::usvg::Resolvers {
         font: FONTS.get_or_init(resvg::usvg::FontdbResolver::system),
-        ..Default::default()
+        image_href: ImageHrefResolver {
+            resolve_string: Box::new(|href, opt, res| check(href, string(href, opt, res))),
+            resolve_data: Box::new(|mime, bytes, opt, res| check(mime, data(mime, bytes, opt, res))),
+        },
     };
     let tree = resvg::usvg::Tree::from_data(bytes, &opt, &resolvers)
         .map_err(|e| format!("material(image=\"{path}\"): not a valid SVG ({e})"))?;
+    if let Some(err) = failure.get() {
+        return Err(err.clone());
+    }
     let size = tree.size();
     let scale = SVG_PIXELS as f32 / size.width().max(size.height()).max(1.0);
     let (w, h) = (
@@ -254,6 +289,13 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
+    if referenced {
+        pixmap.data().hash(&mut hasher);
+        out = dir.join(format!("{:016x}.png", hasher.finish()));
+        if out.is_file() {
+            return Ok(out.to_string_lossy().into_owned());
+        }
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("material(image=): {e}"))?;
     // A private temp name, then a rename: two evaluations rasterising the same SVG never see half a file.
     let tmp = out.with_extension(format!(

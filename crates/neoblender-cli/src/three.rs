@@ -87,26 +87,12 @@ impl Document {
         check(captured)?;
         match direct {
             Some(Self::Capture(clip)) => clip.validate().map(Self::Capture),
-            Some(Self::Native(scene)) => Self::native(scene),
+            // Scene checks all vertex references during deserialization. On
+            // direct decode failure, report its error only after check().
+            Some(doc @ Self::Native(_)) => Ok(doc),
             None if captured => Capture::decode(input).map(Self::Capture),
-            None => Self::native(serde_json::from_slice(input).map_err(|e| e.to_string())?),
+            None => Ok(Self::Native(serde_json::from_slice(input).map_err(|e| e.to_string())?)),
         }
-    }
-
-    fn native(scene: Box<Scene>) -> Result<Self, String> {
-        // The summary and exporters both index into positions directly.
-        // Reject incomplete geometry before either of them starts writing.
-        for (id, mesh) in &scene.meshes {
-            let n = mesh.positions.len();
-            for (face, triangle) in mesh.indices.iter().enumerate() {
-                if let Some(index) = triangle.iter().find(|&&i| i as usize >= n) {
-                    return Err(format!(
-                        "invalid mesh {id}: face {face} references vertex {index}, expected 0..{n}"
-                    ));
-                }
-            }
-        }
-        Ok(Self::Native(scene))
     }
 }
 

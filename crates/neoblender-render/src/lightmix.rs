@@ -508,6 +508,33 @@ mod tests {
     }
 
     #[test]
+    fn cpu_depth_skips_null_layers_and_counts_the_whole_camera_path() {
+        let depth = |cover: &str, wall: &str| {
+            let s = scene(&format!(
+                r#"
+{cover}
+{wall}
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+"#
+            ));
+            let frame = neoblender_kernel::evaluate_frame(&s, 0.);
+            render_hdr(&s, &frame, &cpu_opts(4)).unwrap().depth
+        };
+        let wall = "wall=box(10,.1,10)";
+        let reference = depth("", wall);
+        assert!(reference.iter().all(|&d| (3.94..5.).contains(&d)));
+        for cover in [
+            "cover=box(10,.1,10) | move(0,-2,0)\nray_visibility(\"cover\",camera=false)",
+            "cover=box(10,.1,10) | move(0,-2,0) | mat(\"matte_white\",alpha=0)",
+        ] {
+            assert!(depth(cover, "").iter().all(|&d| d == 65000.));
+            for (d, &expected) in depth(cover, wall).into_iter().zip(&reference) {
+                assert!((d - expected).abs() < 1e-4, "{d} vs {expected}");
+            }
+        }
+    }
+
+    #[test]
     fn cpu_analytic_groups_follow_the_source_not_the_hit_or_light_order() {
         let mut s = scene(
             r#"

@@ -115,7 +115,7 @@ export function createTracer() {
   if (typeof wasm.Tracer !== 'function') {
     throw new NeoBlenderError('This build does not include path tracing.', 'eval');
   }
-  return call(() => new wasm.Tracer());
+  return new Tracer(call(() => new wasm.Tracer()));
 }
 
 function uint(value, name, min = 0) {
@@ -123,6 +123,75 @@ function uint(value, name, min = 0) {
     throw new RangeError(`${name} must be an integer in [${min}, 4294967295]`);
   }
   return value;
+}
+
+// wasm-bindgen narrows integer arguments before Rust can check them.
+// Keep the zero-copy JS path for typed input and read plain array entries
+// just once so the bytes checked here are the ones sent to the engine.
+function unsignedData(data, Type, name) {
+  if (data instanceof Type) return data;
+  if (!Array.isArray(data) && !(ArrayBuffer.isView(data) && data.length !== undefined)) {
+    throw new TypeError(`${name} must be an array or typed array`);
+  }
+  const copy = new Type(data.length);
+  for (let i = 0; i < copy.length; i++) {
+    const value = data[i];
+    copy[i] = value;
+    if (copy[i] !== value) throw new RangeError(`${name}[${i}] must be an unsigned ${8 * Type.BYTES_PER_ELEMENT}-bit integer`);
+  }
+  return copy;
+}
+
+class Tracer {
+  constructor(inner) {
+    this._tracer = inner;
+  }
+  _live() {
+    if (!this._tracer) throw new Error('Tracer has been freed');
+    return this._tracer;
+  }
+  addImage(path, width, height, rgba) {
+    const t = this._live();
+    rasterSize(width, height, 4, 4);
+    if (rgba?.length !== width * height * 4) throw new RangeError('expected four RGBA bytes per pixel');
+    const pixels = unsignedData(rgba, Uint8Array, 'RGBA');
+    call(() => t.addImage(path, width, height, pixels));
+  }
+  addHdr(path, width, height, rgb) {
+    const t = this._live();
+    rasterSize(width, height, 12, 12);
+    if (rgb?.length !== width * height * 3) throw new RangeError('expected three RGB floats per pixel');
+    call(() => t.addHdr(path, width, height, rgb));
+  }
+  addMesh(id, positions, normals, uvs, uv1, indices, material) {
+    const t = this._live();
+    const corners = unsignedData(indices, Uint32Array, 'indices');
+    call(() => t.addMesh(id, positions, normals, uvs, uv1, corners, material));
+  }
+  setWorld(json) {
+    const t = this._live();
+    call(() => t.setWorld(json));
+  }
+  prepare(maxBounces) {
+    const t = this._live();
+    uint(maxBounces, 'maxBounces');
+    return call(() => t.prepare(maxBounces));
+  }
+  render(camera, width, height, y0, y1, spp, seed, sampleBase) {
+    const t = this._live();
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
+    uint(y0, 'y0');
+    uint(y1, 'y1');
+    uint(spp, 'spp', 1);
+    uint(seed, 'seed');
+    uint(sampleBase, 'sampleBase');
+    return call(() => t.render(camera, width, height, y0, y1, spp, seed, sampleBase));
+  }
+  free() {
+    this._tracer?.free();
+    this._tracer = null;
+  }
 }
 
 // A separate WASM method keeps older bindings callable and prevents an
@@ -160,10 +229,15 @@ function frameNumber(frame) {
 // Reject wrapped JS inputs and films that cannot fit in WASM32 before
 // starting work. Scene assets, post effects and allocator overhead can
 // impose tighter limits than these minima.
-function rasterSize(width, height, bytesPerPixel) {
+function rasterSize(width, height, bytesPerPixel, packedBytes = 0) {
   uint(width, 'width', 1);
   uint(height, 'height', 1);
-  if (width * height * bytesPerPixel > 0xFFFFFFFF) throw new RangeError('image dimensions exceed WASM32 memory');
+  // Total linear memory uses u32 offsets, but a single Rust allocation
+  // (including wasm-bindgen's input copy) is limited to isize::MAX.
+  const pixels = width * height;
+  if (pixels * bytesPerPixel > 0xFFFFFFFF || pixels * packedBytes > 0x7FFFFFFF) {
+    throw new RangeError('image dimensions exceed WASM32 memory');
+  }
 }
 
 // Visibility, HDR, depth, normals, object, emitter mask, output and
@@ -186,8 +260,9 @@ export function resolveSums(sums, { width, height, samples, denoise = false, loo
   if (typeof wasm.resolveSums !== 'function') {
     throw new NeoBlenderError('This build does not include path tracing.', 'eval');
   }
-  uint(width, 'width', 1);
-  uint(height, 'height', 1);
+  // The packed upload (36 B), RGBA result (4 B) and deinterleaved
+  // guides (36 B if filtering) coexist until resolve_filtered drops sums.
+  rasterSize(width, height, denoise ? 76 : 40, 36);
   uint(samples, 'samples', 1);
   if (!(sums instanceof Float32Array)) throw new TypeError('sums must be a Float32Array');
   if (sums.length !== width * height * 9) throw new RangeError('expected nine sums per pixel');
@@ -288,8 +363,9 @@ class LightMix {
 }
 
 class Preview {
-  constructor(inner) {
+  constructor(inner, grade) {
     this._preview = inner;
+    this._grade = grade;
   }
   _live() {
     if (!this._preview) throw new Error('Preview has been freed');
@@ -403,11 +479,11 @@ class Preview {
     const mode = previewFilter(denoise);
     call(() => p.setFilter(mode));
   }
-  rgba({ look = 'agx', exposure = 0 } = {}) {
+  rgba({ look = this._grade.look, exposure = this._grade.exposure } = {}) {
     const p = this._live();
     return call(() => p.rgba(String(look), +exposure));
   }
-  png({ look = 'agx', exposure = 0 } = {}) {
+  png({ look = this._grade.look, exposure = this._grade.exposure } = {}) {
     const p = this._live();
     return call(() => p.png(String(look), +exposure));
   }
@@ -419,6 +495,13 @@ class Preview {
 
 /** One modeling session. `eval()` replaces the scene by default (like `neoblender eval`); `{reset:false}` edits it. */
 export class Scene {
+  // Node also needs this check before it writes the first output. The
+  // Rust coverage and preview paths cap pixels at isize::MAX / 36 even
+  // when denoising is off. Budget one extra byte for the filter mask.
+  static _checkPathtraceSize(width, height, denoise, transparent) {
+    rasterSize(width, height, (denoise ? 61 : 24) + (transparent ? 5 : 0), transparent ? 36 : 0);
+  }
+
   constructor() {
     requireInit();
     this._s = new wasm.Session();
@@ -514,11 +597,20 @@ export class Scene {
     return call(() => this._s.blueprintSvg(frame));
   }
 
+  // Read from the live scene so incremental edits and rollbacks take
+  // effect. Older engines have no grade accessors and use AgX at 0 EV.
+  _display({ look = this._s.displayLook?.() ?? 'agx', exposure = this._s.displayExposure?.() ?? 0 } = {}) {
+    if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
+      throw new RangeError('exposure must be finite in f32');
+    }
+    return { look, exposure };
+  }
+
   /**
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, contactShadow, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, contactShadow, frame, denoise = true, look, exposure } = {}) {
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
@@ -529,7 +621,7 @@ export class Scene {
     }
     const plane = contactPlane(contactShadow, transparent, this._s.renderPathtraceContact);
     // Coverage counts and the projected tile grid live until the film is finished.
-    rasterSize(width, height, (denoise ? 60 : 24) + (transparent ? 5 : 0));
+    Scene._checkPathtraceSize(width, height, denoise, transparent);
     frameNumber(frame);
     const focus = focusedGlass(samples, glassSamples, this._s.renderPathtraceGlass);
     if (seed !== undefined) {
@@ -539,9 +631,7 @@ export class Scene {
       }
     }
     if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for renderPathtrace');
-    if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
-      throw new RangeError('exposure must be finite in f32');
-    }
+    ({ look, exposure } = this._display({ look, exposure }));
     const t0 = performance.now();
     const png = call(() => {
       const args = [width, height, samples, frame, denoise, String(look), exposure];
@@ -593,12 +683,14 @@ export class Scene {
     if (typeof this._s.createPreview !== 'function') {
       throw new NeoBlenderError('This build does not include path tracing.', 'eval');
     }
-    rasterSize(width, height, denoise ? 96 : 24);
+    // Film and averaged guide planes, two filter buffers and a byte mask.
+    rasterSize(width, height, denoise ? 97 : 24, 36);
     uint(maxBounces, 'maxBounces');
     uint(seed, 'seed');
     frameNumber(frame);
     const mode = previewFilter(denoise);
-    const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')));
+    const grade = this._display();
+    const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')), grade);
     try {
       if (mode === 'guided') preview.setDenoise('guided');
       return preview;

@@ -5,9 +5,9 @@ studio previews (4-view quad, single views, 3x3 animation filmstrip), dimensione
 CPU path tracer. The package has no native dependencies and runs in Node >= 18 and browsers.
 The build script prints the actual WebAssembly size before and after gzip compression.
 
-Output is the same as the native `hb` CLI: the `.glb`, studio and filmstrip PNGs are byte-identical to
-`hb` built with `--features portable-math` (see "Determinism" below); path-traced PNGs too when the
-native run uses the same denoiser and tone map (e.g. `NB_DENOISER=atrous NB_AGX_ANALYTIC=1`).
+The identity test compares example GLB files, Studio PNGs and filmstrip PNGs against
+the native CLI built with `--features portable-math`. Path-traced pixels can differ
+even with matching display settings and denoisers. See [Determinism](#determinism).
 
 ## CLI
 
@@ -194,6 +194,11 @@ can hold additional memory. Both builds support image bindings and GLB export.
 Rendering examples require the `pathtrace` feature.
 
 ## Matching AgX across machines
+
+The Node CLI, `renderPathtrace`, progressive previews and LightMix captures inherit
+the scene's `shot(..., view="standard", exposure=-1)` display settings. Explicit
+`look` and `exposure` options override their respective settings, including an
+explicit zero. Without a scene grade the defaults are AgX and zero exposure.
 
 The full WebAssembly build uses an analytic AgX fit by default. If you
 have a local AgX Base sRGB table, use the same one here and with native

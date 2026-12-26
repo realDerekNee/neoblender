@@ -49,6 +49,31 @@ fn identical_names_do_not_hide_material_or_texture_edits() {
 }
 
 #[test]
+fn moving_only_the_procedural_texture_marks_all_instances_modified() {
+    use neoblender_ir::{Mat4, Vec3};
+
+    let mut s = SceneSession::new();
+    let (before, _) = s
+        .eval_script(
+            r#"a=cube(1) | mat("checker")
+               b=cube(1) | mat("checker") | move(2,0,0)"#,
+            true,
+        )
+        .unwrap();
+    let id = s.scene.objects["a"].mesh_id.clone();
+    assert_eq!(id, s.scene.objects["b"].mesh_id);
+    quiet(&s.observe_delta().1, 2);
+    for x in [0.25, 0.5] {
+        let transform = Mat4::from_translation(Vec3::new(x, 0., 0.));
+        s.scene.meshes.get_mut(&id).unwrap().texture_spaces = vec![Some(transform)];
+        let (summary, d) = s.observe_delta();
+        assert_eq!(before.objects, summary.objects);
+        assert_eq!(d.modified, ["a", "b"]);
+        quiet(&s.observe_delta().1, 2);
+    }
+}
+
+#[test]
 fn topology_reuse_validates_vertices_and_indices_and_refreshes_all_attributes() {
     let mut s = SceneSession::new();
     s.eval_script("a=sphere(1,48,24)\nb=sphere(1,48,24) | move(1,0,0)", true)

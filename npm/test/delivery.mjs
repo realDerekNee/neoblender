@@ -149,6 +149,9 @@ try {
     ['--transparent'], ['--transparent', '--render', join(dir, 'bad.png')],
     ['--contact-shadow'], ['--contact-shadow', '0,.3,.8', '--pt', join(dir, 'bad.png')],
     ['--transparent', '--pt', join(dir, 'bad.png'), '-W', '8192', '-H', '8192'],
+    // Coverage caps the pixel count even without denoising. The size
+    // must fail before the GLB from this same command is written.
+    ['--transparent', '--no-denoise', '--pt', join(dir, 'bad.png'), '-W', '8192', '-H', '8192'],
     ...['0,0,1', '0,,1', '.5,1', '0,.1,1,1', 'NaN,1,0', '0,.5,1.00000001', '1e60,1,0',
         '0,1e-90,0', '0,.5,-1e-90', '0,0x1,1', '0,.5,'].map(v => [
       '--transparent', '--pt', join(dir, 'bad.png'), '--contact-shadow', v]),
@@ -172,6 +175,44 @@ try {
   assert.equal(aa.status, 0, aa.stderr);
   const expected = await evaluate(plate, { render: 'iso', studioSamples: 4, width: 109, height: 91 });
   assert.deepEqual(readFileSync(preview), Buffer.from(expected.render));
+
+  // Native eval inherits shot()'s view and exposure unless independently
+  // overridden. Use an explicit grade as a reference on this same engine.
+  const gradedSource = 'x=cube(1)\nshot("hero_dark",subject=x,view="standard",exposure=-4)';
+  const size = { width: 32, height: 20, samples: 1, denoise: false };
+  const shotScene = new Scene();
+  let snapshot, mix;
+  try {
+    shotScene.eval(gradedSource);
+    const trace = overrides => shotScene.renderPathtrace({ ...size, ...overrides }).png;
+    const reference = trace({ look: 'standard', exposure: -4 });
+    const reset = trace({ look: 'agx', exposure: 0 });
+    assert.notDeepEqual(reference, reset);
+    assert.deepEqual(trace({}), reference);
+    assert.deepEqual(trace({ exposure: 0 }), trace({ look: 'standard', exposure: 0 }));
+    assert.deepEqual(trace({ look: 'agx' }), trace({ look: 'agx', exposure: -4 }));
+    const outPng = join(dir, 'graded.png');
+    const node = spawnSync(process.execPath, [cli, 'eval', '-', '--pt', outPng,
+      '-s', '1', '-W', '32', '-H', '20', '--no-denoise', '--json'], { input: gradedSource, encoding: 'utf8' });
+    assert.equal(node.status, 0, node.stderr);
+    assert.equal(JSON.parse(node.stdout).pathtrace.look, 'standard');
+    assert.deepEqual(readFileSync(outPng), Buffer.from(reference));
+    snapshot = shotScene.createPreview(size);
+    mix = shotScene.captureLightMix(size);
+    shotScene.eval('x=cube(1)');
+    assert.deepEqual(trace({}), trace({ look: 'agx', exposure: 0 }));
+    snapshot.advance();
+    assert.deepEqual(snapshot.png(), reference);
+    assert.deepEqual(snapshot.png({ look: 'agx', exposure: 0 }), reset);
+    assert.equal(mix.settings.look, 'standard');
+    assert.equal(mix.settings.exposure, -4);
+    assert.deepEqual(mix.png(), reference);
+  } finally {
+    snapshot?.free();
+    mix?.free();
+    shotScene.free();
+  }
+
   const script = 'p=sphere(.75,16,8) | mat("clear_glass",transmission=.96)\n' +
     'cam("hero",pos=(0,-3.2,0),target=(0,0,0),lens=40)';
   const focused = join(dir, 'glass.png');
