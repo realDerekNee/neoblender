@@ -265,6 +265,89 @@ pub(crate) fn check_still_device(device: neoblender_render::RenderDevice) -> Res
     Ok(())
 }
 
+/// Called only after validating an explicit GPU movie. Automatic devices
+/// retain the renderer's fallback, and CUDA has no Metal network limit.
+pub(crate) fn check_gpu_movie_size(
+    size: (u32, u32),
+    mode: neoblender_render::VideoMode,
+    options: neoblender_render::VideoOptions,
+    has_visibility: bool,
+    out: &std::path::Path,
+) -> Result<(), String> {
+    check_movie_filter_size(
+        size,
+        mode,
+        options,
+        has_visibility,
+        out.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gif")),
+        || {
+            // The device was probed by validate_filter. Only a dual-backend
+            // build needs to disambiguate the selected GPU.
+            cfg!(target_os = "macos")
+                && (!cfg!(feature = "cuda") || neoblender_render::diagnostics(false)["gpu"]["backend"] == "metal")
+        },
+        |key| neoblender_ir::envvar::var(key).ok(),
+    )
+}
+
+fn check_movie_filter_size(
+    (width, height): (u32, u32),
+    mode: neoblender_render::VideoMode,
+    options: neoblender_render::VideoOptions,
+    has_visibility: bool,
+    gif: bool,
+    metal: impl FnOnce() -> bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let neoblender_render::VideoMode::PathTrace { samples, denoise: true } = mode else {
+        return Ok(());
+    };
+    // Keep in sync with render::pathtracer::NN_MAX_PIXELS. The bound is
+    // area, so e.g. a 3840x1200 panorama still fits in a single pass.
+    const NN_MAX_PIXELS: u64 = 2160 * 2160;
+    const EXPERIMENTAL_MAX_PIXELS: u64 = 4_194_304;
+    let pixels = u64::from(width) * u64::from(height);
+    if width < 4 || height < 4 || pixels <= EXPERIMENTAL_MAX_PIXELS || !metal() {
+        return Ok(());
+    }
+    // These opt-in paths have a smaller limit of their own and bypass
+    // the regular animation filter selection in video::render_clip.
+    if !gif && options.temporal_stability && env("ANIM_SHOT").is_some_and(|s| s != "0") {
+        return Err("Metal shot cache requires at most 4194304 pixels per frame".into());
+    }
+    if !gif && options.shutter == 0. && env("ANIM_TRANSPORT").is_some() {
+        return Err("Metal transport requires at most 4194304 pixels per frame".into());
+    }
+    if pixels <= NN_MAX_PIXELS {
+        return Ok(());
+    }
+    let filter = env("DENOISER").unwrap_or_default().to_ascii_lowercase();
+    // Match denoise_disabled_by_env and explicit_video_filter. The resident
+    // animation network is used at every spp unless a separate filter is requested.
+    if matches!(
+        filter.as_str(),
+        "none" | "off" | "0" | "oidn" | "quality" | "atrous" | "a-trous" | "guided"
+    ) {
+        return Ok(());
+    }
+    if options.shutter <= 1e-4 {
+        let video = env("VIDEO_DENOISE");
+        if video.as_deref() == Some("temporal") && options.temporal_stability && samples >= 8 {
+            // Temporal keys use the still filter policy, which switches to
+            // tiled OIDN at this size unless Metal NN is explicitly forced.
+            if !matches!(filter.as_str(), "metal-nn" | "metal_nn" | "metalnn" | "nn" | "metal") {
+                return Ok(());
+            }
+        } else if video.as_deref() == Some("still") || has_visibility {
+            // Independently rendered stills support tiled denoising.
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Metal NN animation denoising at {width}x{height} exceeds the single-pass limit of {NN_MAX_PIXELS} pixels (2160x2160). Reduce the frame size, set NB_DENOISER=oidn or use --no-denoise."
+    ))
+}
+
 pub(crate) fn studio_samples(args: &Value, studio: bool) -> Result<neoblender_render::StudioSamples, String> {
     let Some(samples) = number(args, "studio_samples")? else {
         return Ok(neoblender_render::StudioSamples::One);
@@ -332,6 +415,96 @@ pub(crate) fn evaluate(session: &mut EditorSession, args: &Value, reset_default:
         diff,
         expectation,
     })
+}
+
+#[test]
+fn movie_filter_size_checks_metal_area_without_allocating_frames_or_probing_devices() {
+    use neoblender_render::{VideoMode, VideoOptions};
+
+    let opts = VideoOptions::default();
+    let mode = VideoMode::PathTrace {
+        samples: 128,
+        denoise: true,
+    };
+    let check = |size, mode, metal, filter: &str| {
+        check_movie_filter_size(
+            size,
+            mode,
+            opts,
+            false,
+            false,
+            || metal,
+            |key| (key == "DENOISER").then(|| filter.to_owned()),
+        )
+    };
+    let large = (3840, 2160);
+    for size in [(2160, 2160), (4320, 1080), (2_000_000, 3)] {
+        check(size, mode, true, "").unwrap();
+    }
+    check(large, mode, false, "").unwrap(); // CUDA
+    check(large, VideoMode::Studio, true, "").unwrap();
+    check(
+        large,
+        VideoMode::PathTrace {
+            samples: 8,
+            denoise: false,
+        },
+        true,
+        "nn",
+    )
+    .unwrap();
+    for filter in ["none", "OFF", "0", "OIDN", "quality", "atrous", "a-trous", "Guided"] {
+        check(large, mode, true, filter).unwrap();
+    }
+    for filter in ["", "METAL-NN", "nn", "unknown"] {
+        let err = check((2161, 2160), mode, true, filter).unwrap_err();
+        assert!(
+            err.contains("Metal NN") && err.contains("2161x2160") && err.contains("4665600"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn movie_filter_size_follows_the_selected_video_path() {
+    use neoblender_render::{VideoMode, VideoOptions};
+
+    let check = |options, visibility, samples, settings: &[(&str, &str)]| {
+        check_movie_filter_size(
+            (3840, 2160),
+            VideoMode::PathTrace { samples, denoise: true },
+            options,
+            visibility,
+            false,
+            || true,
+            |key| {
+                settings
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.to_string())
+            },
+        )
+    };
+    let opts = VideoOptions {
+        shutter: 0.,
+        temporal_stability: true,
+        ..Default::default()
+    };
+    let blur = VideoOptions { shutter: 0.5, ..opts };
+    let still = [("VIDEO_DENOISE", "still")];
+    let temporal = [("VIDEO_DENOISE", "temporal")];
+    check(opts, true, 4, &[]).unwrap();
+    check(opts, false, 4, &still).unwrap();
+    check(opts, false, 8, &temporal).unwrap();
+    assert!(check(blur, true, 4, &still).is_err());
+    assert!(check(opts, false, 7, &temporal).is_err());
+    assert!(check(opts, false, 8, &[temporal[0], ("DENOISER", "metal")]).is_err());
+    assert!(check(opts, false, 4, &[("ANIM_SHOT", "auto")])
+        .unwrap_err()
+        .contains("shot cache"));
+    assert!(check(opts, false, 4, &[("ANIM_TRANSPORT", "1")])
+        .unwrap_err()
+        .contains("transport"));
 }
 
 #[test]

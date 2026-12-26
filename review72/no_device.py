@@ -18,6 +18,8 @@ cases={
     'seed-gpu-shutter':(movie+gpu+seed+['--shutter','.5'],{}),
     'gpu-shutter':(movie+gpu+['--shutter','.5'],{}),
     'gpu-movie':(movie+gpu,{}),
+    'gpu-movie-no-net':(movie+gpu+['--no-temporal','--no-denoise'],{}),
+    'gpu-movie-oidn':(movie+gpu,{'NB_DENOISER':'oidn'}),
     'gpu-still':(still+gpu,{}),
     'gpu-still-seed':(still+gpu+seed,{}),
     'auto-still-seed':(still+['--device','auto']+seed,{}),
