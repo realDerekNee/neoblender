@@ -320,6 +320,13 @@ fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
 /// Differences between the last render's settings and this render's (empty when they agree).
 fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    // The experimental surface revision changed studio lighting, wood and
+    // guided filtering. Its records can share the local pixel cache with main.
+    // Reject that incompatible base even if the camera and samples match.
+    // Main makes no such surface changes and can reuse its unversioned records.
+    if last.get("surface_revision") != now.get("surface_revision") {
+        out.push("surface revision".to_owned());
+    }
     if last["device"] == "cpu"
         && matches!(last["denoiser"].as_str(), Some("atrous" | "guided"))
         && last["defocus_revision"] != now["defocus_revision"]
@@ -702,6 +709,16 @@ mod tests {
             *v = (k as u32).wrapping_mul(2654435761).rotate_left(seed as u32) as u8;
         }
         i
+    }
+
+    #[test]
+    fn reject_incompatible_surface_cache_but_reuse_main_records() {
+        let main = json!({"device":"cpu", "denoiser":"guided", "samples":8});
+        let mut trial = main.clone();
+        trial["surface_revision"] = json!(2);
+        assert_eq!(setting_mismatches(&trial, &main), ["surface revision"]);
+        assert!(setting_mismatches(&main, &main).is_empty());
+        assert!(setting_mismatches(&trial, &trial).is_empty());
     }
 
     #[test]
