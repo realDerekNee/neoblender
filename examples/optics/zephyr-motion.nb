@@ -1,4 +1,5 @@
-# neoblender eval zephyr-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 zephyr.mp4
+# neoblender eval zephyr-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-range 0:59 --mp4-pathtrace --shutter 0.5 --motion-steps 16 --mp4 zephyr.mp4
+# Keep the last key at 60 for the exposure of frame 59. Use one pose per sample.
 # NeoBlender · Zephyr / Rotor and camera study adapted from examples/07_zephyr.nb
 units("m")
 env("solid",color=#dbe6ff,strength=.28)

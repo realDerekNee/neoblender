@@ -71,3 +71,17 @@ the body. Zephyr rotates the blade assembly around the spindle at 80 rpm.
 At 24 fps the angle changes by 20 degrees per frame. The wire, grille and
 housing stay fixed. The static Zephyr pose samples the rotation at frame
 15.25, so the still and the animation share the same geometry.
+
+The Zephyr command renders frames 0–59 with a 180° shutter. Each exposure
+starts at the frame time and lasts 1/48 s, so a blade sweeps 10°. The CPU
+renderer divides **16 total samples** among 16 midpoint poses, averages
+linear colour and both guides, then denoises once. Four poses at the same
+sample budget leave four visible edges on a fast blade. Keep key 60 for
+the end of the final exposure. Rendering that key itself would hold the
+rotor still.
+
+For an uncompressed comparison use `NB_VIDEO_RGB=1` with the command at
+the top of `zephyr-motion.nb` and decode the RGB frames. Repeat with
+`--shutter 0` for a motion-free control. Check the tips behind the grille
+at frames 20 and 21, the fixed gold wires and the plinth dial. A still
+render at an integer frame has no shutter interval.
