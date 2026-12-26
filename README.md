@@ -440,6 +440,10 @@ neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
   --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
 
+# Re-render twelve scene frames. Keep CPU sample seeds and grain aligned with the full timeline.
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --mp4 out/cut.mp4 --mp4-pathtrace --mp4-range 17:28 -W 640 -H 360 -s 8
+
 # Native .blend and a Blender Cycles render of the same scene (needs Blender 5.x)
 neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
 ```

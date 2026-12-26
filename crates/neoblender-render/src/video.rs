@@ -340,6 +340,7 @@ pub fn render_video_mp4_with_sampling(
         FrameSource {
             ready: frames,
             count: frames.len(),
+            first_index: 0,
             eval_at,
         },
         width,
@@ -375,13 +376,50 @@ pub fn render_studio_timeline(
     render_studio_video(scene, frames, width, height, out_path)
 }
 
+/// Inclusive scene times for a movie. A bare range starts its own sample
+/// sequence. [`VideoRange::on_timeline`] keeps the CPU seed and film grain
+/// phases aligned with a full render of the source timeline.
+#[derive(Debug, Clone)]
+pub struct VideoRange {
+    frames: std::ops::RangeInclusive<u32>,
+    first_index: usize,
+}
+
+impl From<std::ops::RangeInclusive<u32>> for VideoRange {
+    fn from(frames: std::ops::RangeInclusive<u32>) -> Self {
+        Self { frames, first_index: 0 }
+    }
+}
+
+impl VideoRange {
+    /// Hardware temporal sessions start a fresh history at the cut.
+    pub fn on_timeline(
+        timeline: &neoblender_ir::Timeline,
+        frames: std::ops::RangeInclusive<u32>,
+    ) -> Result<Self, String> {
+        let start = timeline.start_frame;
+        let end = timeline.end_frame.max(start);
+        if frames.is_empty() || *frames.start() < start || *frames.end() > end {
+            return Err(format!("movie range must be ordered and within {start}:{end}"));
+        }
+        Ok(Self {
+            first_index: (*frames.start() - start) as usize,
+            frames,
+        })
+    }
+
+    pub fn frames(&self) -> &std::ops::RangeInclusive<u32> {
+        &self.frames
+    }
+}
+
 /// Render an inclusive range of scene times. Studio and CPU paths stream
 /// the timeline. GPU paths keep random access for temporal reconstruction,
 /// transport and shot planning. For custom poses use [`render_video_mp4_with_sampling`].
 #[allow(clippy::too_many_arguments)]
 pub fn render_timeline_mp4_with_sampling(
     scene: &Scene,
-    range: std::ops::RangeInclusive<u32>,
+    range: impl Into<VideoRange>,
     width: u32,
     height: u32,
     mode: VideoMode,
@@ -392,6 +430,10 @@ pub fn render_timeline_mp4_with_sampling(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    let VideoRange {
+        frames: range,
+        first_index,
+    } = range.into();
     if range.is_empty() {
         return Err("Cannot render video: empty timeline range".into());
     }
@@ -435,6 +477,7 @@ pub fn render_timeline_mp4_with_sampling(
         .collect();
     let input = FrameSource {
         ready: &head,
+        first_index,
         count,
         eval_at: if fixed { None } else { Some(&eval) },
     };
@@ -456,6 +499,7 @@ pub fn render_timeline_mp4_with_sampling(
 /// A complete custom sequence, or a nonempty contiguous prefix followed
 /// by lazily sampled scene times (a single repeated pose for a fixed scene).
 struct FrameSource<'a> {
+    first_index: usize,
     ready: &'a [EvaluatedFrame],
     count: usize,
     eval_at: Option<&'a dyn Fn(f64) -> EvaluatedFrame>,
@@ -490,6 +534,7 @@ fn render_clip(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    let first_index = input.first_index;
     let frames = input.ready;
     let eval_at = input.eval_at;
     if frames.is_empty() {
@@ -708,7 +753,7 @@ fn render_clip(
                         };
                         if let Some(look) = &look {
                             // Grain differs on every frame, as on film.
-                            crate::look::apply_look(&mut img, look, i as u64);
+                            crate::look::apply_look(&mut img, look, (first_index + i) as u64);
                         }
                         let t = std::time::Instant::now();
                         stdin
@@ -795,7 +840,8 @@ fn render_clip(
                             renderer.set_interleaving(scheduler.submit());
                         }
                     }
-                    let seed = renderer.frame_seed(i);
+                    let sample_index = first_index + i;
+                    let seed = renderer.frame_seed(sample_index);
                     let pending = if let Some(image) = holds.as_ref().and_then(|cache| cache.get(seed)) {
                         renderer.stats.frames_rendered += 1;
                         renderer.stats.cpu_frames += 1;
@@ -805,11 +851,17 @@ fn render_clip(
                         // Ready frames have no GPU post queue. The CPU finish
                         // step already applied the single display transform.
                         let poses = cpu_poses(fr, next_fr, eval_at, shutter, vopts.motion_steps as usize, samples);
-                        renderer.trace_exposure(scene, fr, poses.map(std::borrow::Cow::Owned), i)
+                        renderer.trace_exposure(scene, fr, poses.map(std::borrow::Cow::Owned), sample_index)
                     } else if pipeline {
-                        renderer.trace_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i)
+                        renderer.trace_frame(scene, fr, cam_end_owned.as_ref(), &subframes, sample_index)
                     } else {
-                        PendingAnimFrame::Ready(renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i))
+                        PendingAnimFrame::Ready(renderer.render_frame(
+                            scene,
+                            fr,
+                            cam_end_owned.as_ref(),
+                            &subframes,
+                            sample_index,
+                        ))
                     };
                     if tune && (renderer.stats.cpu_frames > 0 || renderer.stats.single_frame_gpu_frames > 0) {
                         // The incremental Metal session cannot resume. Discard
@@ -956,6 +1008,7 @@ mod tests {
         let source = FrameSource {
             ready: &first,
             count: 100,
+            first_index: 0,
             eval_at: Some(&eval),
         };
         let mut it = source.iter();
@@ -971,6 +1024,7 @@ mod tests {
         let hold = FrameSource {
             ready: &first[..1],
             count: 100,
+            first_index: 0,
             eval_at: None,
         };
         assert!(hold.iter().all(|p| std::ptr::eq(p.as_ref(), &first[0])));
@@ -985,6 +1039,7 @@ mod tests {
         let source = FrameSource {
             ready: &poses,
             count: 4,
+            first_index: 0,
             eval_at: Some(&|_| panic!("unexpected whole-frame evaluation")),
         };
         assert!(source.iter().zip(&poses).all(|(p, f)| std::ptr::eq(p.as_ref(), f)));

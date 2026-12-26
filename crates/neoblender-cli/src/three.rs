@@ -284,7 +284,10 @@ impl Capture {
         s.animations = tracks;
         Ok(Some(s))
     }
-    fn movie(&self, args: &[String], path: &str) -> Result<(), String> {
+    fn movie(&self, args: &[String], path: &str, span: &neoblender_render::video::VideoRange) -> Result<(), String> {
+        let first = *span.frames().start() as usize;
+        let last = *span.frames().end() as usize;
+        let count = last - first + 1;
         let w = opt(args, &["--width", "-W"])
             .and_then(|s| s.parse().ok())
             .unwrap_or(self.width);
@@ -328,7 +331,8 @@ impl Capture {
         let t = Instant::now();
         let result = (|| {
             let mut pipe = ff.stdin.take().ok_or("ffmpeg stdin")?;
-            for (i, f) in self.frames.iter().enumerate() {
+            for i in first..=last {
+                let f = &self.frames[i];
                 let scene = self.scene(i)?;
                 let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
                 let opts = PathTraceOptions {
@@ -364,14 +368,14 @@ impl Capture {
         super::artifact(
             Path::new(path),
             "mp4",
-            serde_json::json!({"frames":self.frames.len(),"width":w,"height":h,"requested_spp":samples,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            serde_json::json!({"frames":count,"frame_range":[first,last],"width":w,"height":h,"requested_spp":samples,"ms":t.elapsed().as_secs_f64()*1000.0}),
         );
         if !super::json_mode() {
             println!(
                 "THREE MP4 {path}: {} frames in {:.2}ms ({:.2} fps)",
-                self.frames.len(),
+                count,
                 t.elapsed().as_secs_f64() * 1000.0,
-                self.frames.len() as f64 / t.elapsed().as_secs_f64()
+                count as f64 / t.elapsed().as_secs_f64()
             );
         }
         Ok(())
@@ -395,10 +399,24 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
     let rigid = b.rigid()?;
     // Use the resident animation pipeline for rigid captures. For topology /
     // material changes render each exact sampled scene instead.
-    if let Some(mp4) = opt(args, &["--mp4"]) {
+    let movie = super::movie_plan(
+        &Timeline {
+            start_frame: 0,
+            end_frame: b.frames.len() as u32 - 1,
+            fps: b.fps,
+        },
+        args,
+    )?;
+    if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
         if let Some(scene) = &rigid {
             let mut movie_args = rest.clone();
             movie_args.extend(["--mp4".into(), mp4.into(), "--mp4-pathtrace".into()]);
+            if args.iter().any(|arg| arg == "--mp4-range") {
+                movie_args.extend([
+                    "--mp4-range".into(),
+                    format!("{}:{}", span.frames().start(), span.frames().end()),
+                ]);
+            }
             for flags in [
                 ["--samples", "-s"],
                 ["--width", "-W"],
@@ -418,13 +436,13 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
             }
             super::cmd_eval_scene(&movie_args, Some(scene.clone()))?;
         } else {
-            b.movie(args, mp4)?;
+            b.movie(args, mp4, &span)?;
         }
     }
     let mut j = 0;
     while j < args.len() {
         match args[j].as_str() {
-            "--mp4" => j += 2,
+            "--mp4" | "--mp4-range" => j += 2,
             "--mp4-pathtrace" => j += 1,
             "--to" => {
                 let target = args.get(j + 1).ok_or("missing --to target")?;

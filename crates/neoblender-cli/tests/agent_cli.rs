@@ -275,6 +275,92 @@ fn video_timings_cover_studio_and_explicit_cpu() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+fn decode_rgb_movie(dst: &Path) -> Vec<u8> {
+    let out = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-threads", "1", "-hwaccel", "none", "-i"])
+        .arg(dst)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+#[test]
+fn absolute_cpu_movie_ranges_match_full_render_and_preflight_companion_files() {
+    let dir = std::env::temp_dir().join(format!("nb-absolute-window-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("cut.nb");
+    let dst = dir.join("shot.mp4");
+    let still = dir.join("keep.png");
+    std::fs::write(
+        &src,
+        r#"timeline(start=120,end=132,fps=24)
+part=cube(.43)|move(-.5,0,0)|mat("gold")
+cam("a",pos=(.6,-3,1),target=(0,0,0),lens=44)
+anim(part,124..132,to_pos=(.6,0,.15),ease="linear")
+look(grain=.14)"#,
+    )
+    .unwrap();
+    let invoke = |range: Option<&str>, temporal: bool, ok: bool| {
+        let mut cli = Command::new(CLI);
+        cli.env("NEOBLENDER_DAEMON", "0")
+            .env("NB_VIDEO_RGB", "1")
+            .env_remove("NB_MP4_FRAME_RANGE")
+            .env_remove("HB_MP4_FRAME_RANGE");
+        let mut args = vec![
+            "eval",
+            src.to_str().unwrap(),
+            "--device",
+            "cpu",
+            "--mp4",
+            dst.to_str().unwrap(),
+            "--mp4-pathtrace",
+            "--no-denoise",
+            "--shutter",
+            ".75",
+            "-W",
+            "64",
+            "-H",
+            "40",
+            "-s",
+            "3",
+            "--json",
+        ];
+        if let Some(spec) = range {
+            args.extend(["--mp4-range", spec]);
+            cli.env("NB_MP4_FRAME_RANGE", "0:0");
+        }
+        if !temporal {
+            args.push("--no-temporal");
+        }
+        if !ok {
+            args.extend(["--render", still.to_str().unwrap()]);
+        }
+        run_cli(&mut cli, &args, ok)
+    };
+    for temporal in [true, false] {
+        invoke(None, temporal, true);
+        let full = decode_rgb_movie(&dst);
+        let stride = 64 * 40 * 3;
+        assert_eq!(full.len(), 13 * stride);
+        let clip = invoke(Some("123:130"), temporal, true);
+        let details = &clip["artifacts"][0]["details"];
+        assert_eq!(details["frame_range"], serde_json::json!([123, 130]));
+        assert_eq!(details["frames"], 8);
+        assert_eq!(decode_rgb_movie(&dst), &full[3 * stride..11 * stride]);
+    }
+    let saved = std::fs::read(&dst).unwrap();
+    std::fs::write(&still, b"keep still").unwrap();
+    for spec in ["0:1", "132:120", "120:133", "120.5:122", "124", "120:121:122"] {
+        let d = invoke(Some(spec), true, false);
+        assert!(d["error"]["message"].as_str().unwrap().contains("--mp4-range"));
+        assert_eq!(std::fs::read(&dst).unwrap(), saved);
+        assert_eq!(std::fs::read(&still).unwrap(), b"keep still");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn cpu_movie_reuses_exact_seed_phases_but_keeps_per_frame_film_grain() {
     let dir = std::env::temp_dir().join(format!("nb-movie-holds-{}", std::process::id()));
@@ -316,15 +402,9 @@ fn cpu_movie_reuses_exact_seed_phases_but_keeps_per_frame_film_grain() {
         assert_eq!(d["cpu_frames"], 17);
         let held = d["static_reuse_frames"].as_u64().unwrap();
         assert_eq!(d["cpu_traced_frames"], 17 - held);
-        let out = Command::new("ffmpeg")
-            .args(["-nostdin", "-v", "error", "-threads", "1", "-hwaccel", "none", "-i"])
-            .arg(&dst)
-            .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.stdout.len(), 17 * 64 * 40 * 3);
-        (held, out.stdout)
+        let rgb = decode_rgb_movie(&dst);
+        assert_eq!(rgb.len(), 17 * 64 * 40 * 3);
+        (held, rgb)
     };
 
     std::fs::write(&src, fixed).unwrap();

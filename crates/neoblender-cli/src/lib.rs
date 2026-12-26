@@ -347,6 +347,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--draw",
     "--svg",
     "--mp4",
+    "--mp4-range",
     "--shutter",
     "--motion-steps",
     "--width",
@@ -426,9 +427,12 @@ fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
 
 // Resolve offsets before sampling any poses. Keep the scene's timeline
 // intact, including the original origin and key interpolation.
-fn movie_window(scene: &neoblender_ir::Scene, window: Option<&str>) -> Result<std::ops::RangeInclusive<u32>, String> {
-    let start = scene.timeline.start_frame;
-    let end = scene.timeline.end_frame.max(start);
+fn movie_window(
+    timeline: &neoblender_ir::Timeline,
+    window: Option<&str>,
+) -> Result<std::ops::RangeInclusive<u32>, String> {
+    let start = timeline.start_frame;
+    let end = timeline.end_frame.max(start);
     let Some(spec) = window else { return Ok(start..=end) };
     let invalid = || {
         format!(
@@ -443,6 +447,55 @@ fn movie_window(scene: &neoblender_ir::Scene, window: Option<&str>) -> Result<st
         return Err(invalid());
     }
     Ok(start + first..=start + last)
+}
+
+fn movie_interval(
+    timeline: &neoblender_ir::Timeline,
+    spec: &str,
+) -> Result<neoblender_render::video::VideoRange, String> {
+    let invalid = || {
+        format!(
+            "--mp4-range expects inclusive START:END within {}:{}",
+            timeline.start_frame,
+            timeline.end_frame.max(timeline.start_frame)
+        )
+    };
+    let (first, last) = spec.split_once(':').ok_or_else(invalid)?;
+    let frame = |s: &str| s.parse::<u32>().map_err(|_| invalid());
+    neoblender_render::video::VideoRange::on_timeline(timeline, frame(first)?..=frame(last)?).map_err(|_| invalid())
+}
+
+// Validate both CLI and environment windows before any companion artifact
+// is written. The explicit absolute range takes priority over legacy offsets.
+fn movie_plan(
+    timeline: &neoblender_ir::Timeline,
+    args: &[String],
+) -> Result<Option<neoblender_render::video::VideoRange>, String> {
+    let mut explicit = None;
+    let mut output = false;
+    let mut flags = args.iter().map(String::as_str);
+    while let Some(flag) = flags.next() {
+        if !VALUE_FLAGS.contains(&flag) {
+            continue;
+        }
+        let value = flags.next();
+        match flag {
+            "--mp4-range" => explicit = Some(value.ok_or("--mp4-range requires a value")?),
+            "--mp4" => output = true,
+            _ => {}
+        }
+    }
+    if let Some(spec) = explicit {
+        if !output {
+            return Err("--mp4-range requires --mp4".into());
+        }
+        return movie_interval(timeline, spec).map(Some);
+    }
+    if !output {
+        return Ok(None);
+    }
+    let range = movie_window(timeline, neoblender_ir::envvar::var("MP4_FRAME_RANGE").ok().as_deref())?;
+    Ok(Some(range.into()))
 }
 
 fn movie_sampling(samples: Option<u32>) -> Result<(u32, neoblender_render::video::VideoSampling), String> {
@@ -661,6 +714,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 mp4_out = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--mp4-range" => i += 2, // Checked by movie_plan against the evaluated timeline.
             "--mp4-pathtrace" => {
                 mp4_pathtrace = true;
                 i += 1;
@@ -852,6 +906,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if over.is_some() && region_arg.is_none() {
         return Err("--over names the last render a --region render is laid into; add --region x,y,w,h".into());
     }
+    if revert && args.iter().any(|arg| arg == "--mp4-range") {
+        return Err("--mp4-range cannot be combined with --revert".into());
+    }
     if guard && revert {
         return Err("--require-expect requires a scene, incompatible with --revert".into());
     }
@@ -923,6 +980,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         r
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
+    let movie = movie_plan(&session.scene.timeline, args)?;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
     let cached = std::cell::OnceCell::new();
     let current = || cached.get_or_init(|| evaluate_frame(&session.scene, eval_frame_num));
@@ -1362,12 +1420,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     }
 
-    if let Some(ref p) = mp4_out {
+    if let (Some(p), Some(range)) = (&mp4_out, movie) {
         let t = Instant::now();
-        let range = movie_window(
-            &session.scene,
-            neoblender_ir::envvar::var("MP4_FRAME_RANGE").ok().as_deref(),
-        )?;
+        let bounds = [*range.frames().start(), *range.frames().end()];
         let (movie_spp, sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
         let mode = if mp4_pathtrace {
             VideoMode::PathTrace {
@@ -1397,7 +1452,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         )?;
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
         if json_out {
-            artifact(Path::new(p), "mp4", video_details(&st, width, height, mode, wall_ms));
+            let mut details = video_details(&st, width, height, mode, wall_ms);
+            details["frame_range"] = serde_json::json!(bounds);
+            artifact(Path::new(p), "mp4", details);
         } else {
             println!(
                 "VIDEO {p}: {} frames ({width}x{height}) in {wall_ms:.1}ms",
@@ -1666,6 +1723,7 @@ USAGE:
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)
+      --mp4-range START:END  Inclusive scene frames for MP4 or GIF. CPU sampling stays aligned.
       --shutter F            Path-traced exposure in frames, 0 to 1 (default 0)
       --motion-steps N       Poses per exposure, sharing samples (default 4, CPU up to 64, GPU up to 16)
     --blend <out.blend>    Compile to 100% native .blend via persistent Blender 5.x daemon
@@ -1725,18 +1783,18 @@ mod video_tests {
         let mut scene = neoblender_ir::Scene::new();
         scene.timeline.start_frame = 10;
         scene.timeline.end_frame = 13;
-        assert_eq!(movie_window(&scene, None).unwrap(), 10..=13);
-        assert_eq!(movie_window(&scene, Some("1:2")).unwrap(), 11..=12);
-        assert_eq!(movie_window(&scene, Some("3:3")).unwrap(), 13..=13);
+        assert_eq!(movie_window(&scene.timeline, None).unwrap(), 10..=13);
+        assert_eq!(movie_window(&scene.timeline, Some("1:2")).unwrap(), 11..=12);
+        assert_eq!(movie_window(&scene.timeline, Some("3:3")).unwrap(), 13..=13);
         for input in ["0", "3:2", "0:4", "1:1:2", "-1:2", "0:", "0:4294967296"] {
-            assert!(movie_window(&scene, Some(input)).is_err());
+            assert!(movie_window(&scene.timeline, Some(input)).is_err());
         }
         scene.timeline.end_frame = 0;
-        assert_eq!(movie_window(&scene, None).unwrap(), 10..=10);
+        assert_eq!(movie_window(&scene.timeline, None).unwrap(), 10..=10);
         scene.timeline.start_frame = 0;
         scene.timeline.end_frame = u32::MAX;
         assert_eq!(
-            movie_window(&scene, Some("4294967294:4294967295")).unwrap(),
+            movie_window(&scene.timeline, Some("4294967294:4294967295")).unwrap(),
             u32::MAX - 1..=u32::MAX
         );
     }

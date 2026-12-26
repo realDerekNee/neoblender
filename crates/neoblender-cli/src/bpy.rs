@@ -943,6 +943,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             render_args.extend(extra);
             super::destinations::scene(Some(script), &render_args, ir.as_deref())?;
             if let Some(path) = ir {
+                super::movie_plan(&scene.timeline, &render_args)?;
                 std::fs::write(&path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
                 super::artifact(Path::new(&path), "ir", serde_json::json!({}));
@@ -952,6 +953,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         Err(reason) => {
             if native_only || ir.is_some() {
                 return Err(format!("native bpy unsupported: {reason}"));
+            }
+            if extra.iter().any(|arg| arg == "--mp4-range") {
+                return Err(
+                    "--mp4-range requires native scene capture and is unavailable in the Blender fallback".into(),
+                );
             }
             super::destinations::scene(Some(script), &extra, None)?;
             eprintln!("BPY: resident Blender fallback ({reason})");

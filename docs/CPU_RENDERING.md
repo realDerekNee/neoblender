@@ -189,6 +189,22 @@ planes, then denoises, applies bloom and converts to display colour once.
 Haze and the visible sun follow the individual camera poses. A stationary
 exposure retains the ordinary still path and its sampling settings.
 
+To render part of a shot, add `--mp4-range 17:28` to the command.
+This selects scene frames 17 to 28 inclusive. With a timeline that
+starts at 120, use e.g. `--mp4-range 123:130`. The JSON movie artifact
+reports `details.frame_range`. The `--frame` option still controls
+other outputs. An explicit range takes precedence over the legacy
+`NB_MP4_FRAME_RANGE` environment variable, which uses relative offsets
+and restarts the sample sequence at each cut.
+
+For CPU path tracing the explicit range aligns sample seeds and film
+grain with the full timeline. For a lossless comparison, set
+`NB_VIDEO_RGB=1` and decode the videos to RGB first. A separate lossy
+encode or GIF palette may alter decoded colours. GPU temporal sessions
+start fresh at the selected frame. In Rust, pass a
+`video::VideoRange::on_timeline(&scene.timeline, 17..=28)?` for aligned
+CPU phases or pass `17..=28` for a standalone shot.
+
 The CLI and Rust `video::render_timeline_mp4_with_sampling` accept an
 inclusive range. CPU path tracing reads at most three whole poses up
 front to select geometry reuse, then evaluates the rest on demand. The
