@@ -1,0 +1,16 @@
+case	arm	source	ok	message	warnings
+hex	old	a=cube(1)|mat(color=#3af)	0	DSL: L2:C1: unexpected token Eof in expression	[]
+hex	retained	a=cube(1)|mat(color=#3af)	1	-	[]
+material	old	a=cube(1)|mat(#286388)	0	DSL: L1: name: expected string/identifier, got color	[]
+material	retained	a=cube(1)|mat(#286388)	1	-	[]
+legacy	old	"a=cube(1)|mat(""matte_plastic"",color=#286388)"	1	-	[]
+legacy	retained	"a=cube(1)|mat(""matte_plastic"",color=#286388)"	1	-	[]
+texture	old	"a=cube(1)|mat(""gold"",roughnes=.4,tex=""woood"")"	1	-	[]
+texture	retained	"a=cube(1)|mat(""gold"",roughnes=.4,tex=""woood"")"	1	-	"[""material: unknown argument 'roughnes' (did you mean 'roughness'?). Ignored. Try mat(\""matte_plastic\"", color=#347b82, roughness=0.4)"", ""material: unknown texture 'woood' (did you mean 'wood'?). Texture disabled. Use tex=\""wood\"" or tex=\""none\""""]"
+malformed	old	"a=cube(1)|mat(""gold"",color=""#12zz34"")"	1	-	[]
+malformed	retained	"a=cube(1)|mat(""gold"",color=""#12zz34"")"	0	"DSL: L1: color: invalid color ""#12zz34"", use #rgb or #rrggbb (e.g. #37a8e1)"	[]
+power	old	"light_area(""key"",pos=(2,-2,3),target=(0,0,0),irradiance=3)"	0	DSL: L1: light_area: irradiance= only applies when the light is placed by effect (highlight=, direct= or shadow=)	[]
+power	retained	"light_area(""key"",pos=(2,-2,3),target=(0,0,0),irradiance=3)"	0	"DSL: L1: light_area: irradiance= only applies when the light is placed by effect (highlight=, direct= or shadow=). For a fixed position use energy= in watts, e.g. light_area(""key"", pos=(2,-2,3), target=(0,0,0), size=(2,2), energy=100). Irradiance at the target is in W/m^2"	[]
+repaired	retained	"light_area(""key"", pos=(2,-2,3), target=(0,0,0), size=(2,2), energy=100)"	1	-	[]
+named	old	"a=cube(1)|mat(""matte_plastic"",color=#walnut)"	0	DSL: L2:C1: unexpected token Eof in expression	[]
+named	retained	"a=cube(1)|mat(""matte_plastic"",color=#walnut)"	0	DSL: L2:C1: unexpected token Eof in expression	[]

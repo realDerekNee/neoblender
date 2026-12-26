@@ -1,0 +1,21 @@
+id	category	old_ran	new_ran	old_votes	new_votes	ties	missing	winner	old_fit	new_fit	old_art	new_art	old_seen	new_seen	old_error	new_error
+U01	prop	1	1	0	1	2	0	tie	4	4	3	3	1111	1111	-	-
+U02	architecture	1	1	3	0	0	0	old	4	4	3.333	3	1111	1111	-	-
+U03	motion	1	0	0	0	0	3	missing	3	0	3	0	1111	0000	-	"{'code': 'DSL', 'hint': 'Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.', 'message': 'DSL: L154: unknown expect(""in_frame"") argument \'through\'; usage: expect(""in_frame"", a, cam=, aspect=) (frame= works for every kind)'}"
+U04	architecture	1	1	0	3	0	0	new	3	4	3	3.333	1111	1111	-	-
+U05	mechanical	1	1	0	3	0	0	new	4	4	3	4	1111	1111	-	-
+U06	character	1	1	0	3	0	0	new	3	3.333	3.667	4	1111	1111	-	-
+U07	architecture	1	1	0	2	1	0	new	3	4	4	3.667	1111	1111	-	-
+U08	motion	1	1	1	2	0	0	new	4	4	3.333	3.667	111	111	-	-
+U09	architecture	1	1	0	3	0	0	new	4	4	3	4	1111	1111	-	-
+U10	product	1	1	0	3	0	0	new	3.333	4	3	4	1111	1111	-	-
+U11	architecture	1	1	0	3	0	0	new	3.333	4	2.333	3.333	1111	1111	-	-
+U12	motion	1	1	0	2	1	0	new	4	4	3.333	4	1111	1111	-	-
+U13	character	1	1	0	3	0	0	new	4	4	3	4	1111	1111	-	-
+U14	motion	1	1	3	0	0	0	old	4	2.333	3.667	1.667	1111	1111	-	-
+U15	motion	1	1	3	0	0	0	old	4	4	4	3	1111	1111	-	-
+U16	architecture	1	1	2	1	0	0	old	4	3.333	3.667	3.333	1111	1111	-	-
+U17	architecture	1	1	0	2	1	0	new	4	4	3.333	4	1111	1111	-	-
+U18	motion	1	1	3	0	0	0	old	4	3	4	4	1111	1111	-	-
+U19	architecture	1	1	3	0	0	0	old	4	3	4	3	1111	1111	-	-
+U20	product	1	1	0	2	1	0	new	3	3.333	3.333	3.667	1111	1111	-	-
