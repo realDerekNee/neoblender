@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 4659ae5360a1c8c54eddb8235f1d31e2e4d046af
+          ref: b8b118c5ddbc6aa4abef2c5ca6079db4e43d4c6f
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 4659ae5360a1c8c54eddb8235f1d31e2e4d046af
+          ref: b8b118c5ddbc6aa4abef2c5ca6079db4e43d4c6f
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:

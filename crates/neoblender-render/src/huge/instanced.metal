@@ -846,7 +846,12 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     count=NB_FIXED_LAMP_COUNT;
 #endif
     float total=0;
-    for(uint i=0;i<count;i++) total+=draw_importance(b.lights[i],p,receiver,temper);
+    uint last=count;
+    for(uint i=0;i<count;i++){
+        float a=draw_importance(b.lights[i],p,receiver,temper);
+        if(a>0.f)last=i;
+        total+=a;
+    }
 #if NB_WORLD
     float world=surface?b.cam[11].w:0.f;
     total+=world;
@@ -868,8 +873,9 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     v.total=total;
 #endif
     if(total<=0.f)return v;
-    float f=total*u.x;
+    float upper=0.f;
 #if NB_WORLD
+    float f=total*u.x;
     if(world>0.f && (f<world || count==0u)){
         float2 skyUV=float2(count?f/world:u.x,skyColumn>=0.f?skyColumn:u.y);
         float4 sky=sample_world(b,skyUV,v.dir);
@@ -878,14 +884,18 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
         v.dist=INFINITY;v.shadow=true;v.mask=14u;
         return v;
     }
-    f-=world;
+    upper=world;
 #endif
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
         float a=draw_importance(l,p,receiver,temper);
         if(a<=0.f)continue;
-        f-=a;
-        if(f>0.f)continue;
+        // Half-open intervals: a draw exactly on the edge belongs to
+        // the next lamp. Fuse the comparison so a product just below
+        // the edge cannot round up to it. Any residual rounding at the
+        // end belongs to the last positive lamp, never a masked one.
+        upper+=a;
+        if(i!=last && fma(total,u.x,-upper)>=0.f)continue;
         uint kind=lamp_kind(l);
 #ifdef NB_LAMP_POLICY
         // Cycles tests the bounce limit after the light draw. Rejecting

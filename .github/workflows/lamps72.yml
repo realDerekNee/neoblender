@@ -17,11 +17,13 @@ jobs:
         run: |
           python3 lamps72/check.py
           cat lamps72/actual.cpp
-          c++ -std=c++20 -O2 lamps72/actual.cpp -o lamps72/actual
-      - name: Verify the test with a half-open interval positive control
+          c++ -std=c++20 -O2 -ffp-contract=off lamps72/actual.cpp -o lamps72/actual
+      - name: Check that separate rounding breaks the 5 to 1 control
         run: |
-          sed 's/if(f>0.f)continue;/if(f>=0.f)continue;/' lamps72/actual.cpp > lamps72/control-interval.cpp
-          c++ -std=c++20 -O2 lamps72/control-interval.cpp -o lamps72/check
-          lamps72/check
-      - name: Assert order-independent lamp mass on product intervals
+          sed 's/fma(total,u.x,-upper)/(total*u.x-upper)/' lamps72/actual.cpp > lamps72/rounded.cpp
+          c++ -std=c++20 -O2 -ffp-contract=off lamps72/rounded.cpp -o lamps72/rounded
+          if lamps72/rounded > lamps72/negative.log; then exit 1; fi
+          cat lamps72/negative.log
+          grep -Fq "mesh=0 first=5 i=13981013 expected=1 got=3" lamps72/negative.log
+      - name: Assert order, boundary, dark and residual cases on product source
         run: lamps72/actual

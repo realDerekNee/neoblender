@@ -43,7 +43,7 @@ for marker, text in {
 append("lib.rs",host)
 # Extract actual scalar shader logic up to the point where geometry is read.
 metal=source("huge/instanced.metal")
-unit=next(x for x in source("metal_pt.metal").splitlines() if x.startswith("inline float to_unit("))
+unit=next(x for x in source("huge/base.metal").splitlines() if x.startswith("inline float to_unit("))
 assert "lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));" in metal
 head=between(metal,"    uint lo=0u,hi=as_type<uint>(cdf[0]);","    h.type=intersection_type::triangle;")
 ids=between(metal,"inline uint2 source_ids(","inline ProjectHit source_hit(").replace("thread const","const")

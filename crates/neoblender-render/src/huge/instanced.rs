@@ -2714,6 +2714,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ordinary_lamp_intervals_are_half_open() {
+        // Exercise the scalar comparison without a Metal device. A slot
+        // just below a non-integral edge must not round onto that edge.
+        let source = include_str!("instanced.metal");
+        let draw = source.split_once("inline SampledLamp draw_lamp(").unwrap().1;
+        assert!(draw.contains("if(i!=last && fma(total,u.x,-upper)>=0.f)continue;"));
+        let grid = Emitters::GRID;
+        let pick = |weights: [f32; 3], mesh: u32, slot: u32| {
+            let x = (slot - mesh) as f32 / grid as f32;
+            let total = weights.iter().sum::<f32>() / (1. - mesh as f32 / grid as f32);
+            let last = weights.iter().rposition(|&a| a > 0.);
+            let mut upper = 0.;
+            weights.into_iter().enumerate().find_map(|(i, a)| {
+                upper += a;
+                (a > 0. && (Some(i) == last || total.mul_add(x, -upper) < 0.)).then_some(i)
+            })
+        };
+        for mesh in [0, grid / 2] {
+            let red = (grid - mesh - 1) as f32;
+            assert_eq!(pick([red, 1., 0.], mesh, grid - 2), Some(0));
+            assert_eq!(pick([red, 1., 0.], mesh, grid - 1), Some(1));
+            assert_eq!(pick([1., red, 0.], mesh, mesh), Some(0));
+            assert_eq!(pick([1., red, 0.], mesh, mesh + 1), Some(1));
+        }
+        assert_eq!(pick([5., 1., 0.], 0, grid * 5 / 6), Some(0));
+        assert_eq!(pick([5., 1., 0.], 0, grid * 5 / 6 + 1), Some(1));
+        // The final residual rounds to negative zero. Skip dark lamps.
+        assert_eq!(pick([0., f32::MIN_POSITIVE, 0.], 0, grid - 1), Some(1));
+    }
+
+    #[test]
     fn emitter_pdf_uses_instance_scale_and_discards_zero_area() {
         let mut v = [0u8; 192];
         v[32..36].copy_from_slice(&1.0f32.to_le_bytes());
