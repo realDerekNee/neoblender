@@ -1737,6 +1737,7 @@ pub struct GpuAnimProfile {
 /// updates, like the Metal session, to keep traversal quality).
 pub(crate) struct GpuAnimSession {
     scene: Scene,
+    emitters: crate::pathtracer::AnimEmitters,
     /// Scene template for the per-frame launch parameters (camera comes per sub-step).
     lights_n: u32,
     mesh_n: u32,
@@ -1808,6 +1809,7 @@ impl GpuAnimSession {
         let ext_p = base_params(ctx, &cam0, 1, 1, 0, 0, 0, 0, false);
         Ok(Self {
             scene,
+            emitters: crate::pathtracer::AnimEmitters::new(&ctx.mats, ctx.raster_emission_visible),
             lights_n: pk.lights.len() as u32,
             mesh_n: pk.meshl.len() as u32,
             env_entry: ls.env_entry.map_or(-1, |e| e as i32),
@@ -1860,6 +1862,11 @@ impl GpuAnimSession {
     ) -> Result<(), String> {
         if dirty_ranges.is_empty() {
             return Ok(());
+        }
+        // The update ABI only patches geometry. A moving emitter needs
+        // a new selection table and reciprocal mesh-light probabilities.
+        if self.emitters.moved(tris, dirty_ranges) {
+            return Err("CUDA animation does not support moving mesh lights".into());
         }
         // Staging copies for this update (the shim copies them before returning).
         let mut tg: Vec<TriG> = Vec::new();

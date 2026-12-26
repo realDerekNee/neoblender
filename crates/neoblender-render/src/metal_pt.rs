@@ -8845,6 +8845,7 @@ fn material_program(mats: &[MatG], lights: &[LightG], no_mesh_lights: bool, soli
 /// and refits the AS in-place per frame / motion-blur sub-step.
 pub(crate) struct GpuAnimSession {
     g: &'static Gpu,
+    light_inputs: Option<crate::pathtracer::AnimLightInputs>,
     accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>>,
     descs: Vec<Retained<MTLPrimitiveAccelerationStructureDescriptor>>,
     refit_scratches: Vec<Buffer>,
@@ -9171,6 +9172,19 @@ impl GpuAnimSession {
         Ok(other.is_some())
     }
 
+    fn mesh_lights(ls: &crate::pathtracer::LightSet) -> Vec<MeshL> {
+        ls.mesh
+            .iter()
+            .map(|m| MeshL {
+                tri: m.tri,
+                area: m.area,
+                pm: m.pm,
+                _pad1: 0,
+                le: v4(m.le, 0.0),
+            })
+            .collect()
+    }
+
     pub(crate) fn new(ctx: &Ctx, had_opaque_ties: bool) -> Result<Self, String> {
         if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
             return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
@@ -9185,17 +9199,7 @@ impl GpuAnimSession {
         let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
         let ls = &ctx.lights;
         let lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
-        let meshl: Vec<MeshL> = ls
-            .mesh
-            .iter()
-            .map(|m| MeshL {
-                tri: m.tri,
-                area: m.area,
-                pm: m.pm,
-                _pad1: 0,
-                le: v4(m.le, 0.0),
-            })
-            .collect();
+        let meshl = Self::mesh_lights(ls);
         let env = &ctx.env;
         let env_px = environment_data(ctx);
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
@@ -9318,6 +9322,7 @@ impl GpuAnimSession {
 
         Ok(Self {
             g,
+            light_inputs: crate::pathtracer::AnimLightInputs::new(&ctx.mats, &ctx.env, ctx.raster_emission_visible),
             accels,
             descs,
             refit_scratches,
@@ -9454,9 +9459,44 @@ impl GpuAnimSession {
         }
     }
 
+    /// Forward draws and reverse MIS must use the same pose. Build every
+    /// replacement before publishing any of them, including empty tables
+    /// when the last emitter collapses to zero area.
+    fn replace_mesh_lights(&mut self, ls: &crate::pathtracer::LightSet) -> Result<(), String> {
+        let dev = &*self.g.dev;
+        let mesh = Self::mesh_lights(ls);
+        let cdf = buf_with(dev, &ls.sel_cdf).ok_or("animation light CDF")?;
+        let pdf = buf_with(dev, &ls.sel_pdf).ok_or("animation light PDF")?;
+        let emitters = buf_with(dev, &mesh).ok_or("animation mesh lights")?;
+        let alias = buf_with(dev, &ls.mesh_alias).ok_or("animation light aliases")?;
+        let reverse = buf_with(dev, &ls.tri_to_mesh).ok_or("animation reverse light indices")?;
+        self.b_sel_cdf = cdf;
+        self.b_sel_pdf = pdf;
+        self.b_meshl = emitters;
+        self.b_mesh_alias = alias;
+        self.b_t2m = reverse;
+        self.n_mesh = mesh.len() as u32;
+        self.n_sel = ls.sel_pdf.len() as u32;
+        self.env_entry = ls.env_entry.map_or(-1, |i| i as i32);
+        self.mesh_entry = ls.mesh_entry.map_or(-1, |i| i as i32);
+        self.mesh_sphere = v4(ls.mesh_center, ls.mesh_radius);
+        self.light_irrad = [ls.env_irrad, ls.mesh_power, 0., 0.];
+        self.mirror_plane = ls.mirror_plane;
+        // A first-frame proof of no mesh lights cannot survive an emitter
+        // expanding from zero area. Use the generic material program.
+        self.material_program = 0;
+        // A moving light changes radiance even on static receivers outside
+        // its swept bounds. Never export the slot's old radiance to a peer.
+        self.history = None;
+        self.stable = None;
+        self.allow_sample_reuse = false;
+        Ok(())
+    }
+
     /// Incrementally patch ONLY dirty triangle ranges into GPU shared buffers and refit affected ASes in-place.
     pub(crate) fn update_dirty(
         &mut self,
+        scene: &neoblender_ir::Scene,
         tris: &[crate::bvh::PackedTri],
         obj_inv: &[[[f32; 4]; 3]],
         dirty_ranges: &[std::ops::Range<usize>],
@@ -9521,6 +9561,14 @@ impl GpuAnimSession {
         }
         if dirty_ranges.is_empty() {
             return Ok(());
+        }
+        // Only this slot owns these buffers. Its last reader has completed.
+        if let Some(lights) = self
+            .light_inputs
+            .as_ref()
+            .and_then(|inputs| inputs.refresh(scene, tris, dirty_ranges))
+        {
+            self.replace_mesh_lights(&lights)?;
         }
         let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
         let mut group_dirty = [false, false];

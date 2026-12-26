@@ -1008,6 +1008,138 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     build_light_table(scene, tris, radius, mats, env, false)
 }
 
+// Index the materials, not the first frame's mesh table. A zero-area
+// emitter can enter the distribution when its object scales up.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+pub(crate) struct AnimEmitters(Vec<bool>);
+
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+impl AnimEmitters {
+    pub(crate) fn new(mats: &[MatInfo], visible_only: bool) -> Self {
+        if visible_only || mats.iter().all(|m| is_zero(m.emission)) {
+            return Self(Vec::new());
+        }
+        // Same eligibility as build_lights without emission-map sampling.
+        let mask: Vec<_> = mats
+            .iter()
+            .map(|m| {
+                !is_zero(m.emission)
+                    && !m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission)
+                    && (m.transparency < 1. || m.maps.as_ref().is_some_and(LoadedMaps::has_alpha))
+            })
+            .collect();
+        Self(if mask.contains(&true) { mask } else { Vec::new() })
+    }
+
+    pub(crate) fn moved(&self, tris: &[PackedTri], dirty: &[std::ops::Range<usize>]) -> bool {
+        !self.0.is_empty()
+            && dirty
+                .iter()
+                .any(|range| tris[range.clone()].iter().any(|tri| self.0[tri.mat_idx as usize]))
+    }
+}
+
+// Keep the same material and environment snapshot as the resident GPU.
+// Texture pixels and the environment are reference counted.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) struct AnimLightInputs {
+    emitters: AnimEmitters,
+    mats: Vec<MatInfo>,
+    env: Arc<EnvMap>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl AnimLightInputs {
+    pub(crate) fn new(mats: &[MatInfo], env: &Arc<EnvMap>, visible_only: bool) -> Option<Self> {
+        let emitters = AnimEmitters::new(mats, visible_only);
+        (!emitters.0.is_empty()).then(|| Self {
+            emitters,
+            mats: mats.to_vec(),
+            env: Arc::clone(env),
+        })
+    }
+
+    pub(crate) fn refresh(
+        &self,
+        scene: &Scene,
+        tris: &[PackedTri],
+        dirty: &[std::ops::Range<usize>],
+    ) -> Option<LightSet> {
+        self.emitters
+            .moved(tris, dirty)
+            .then(|| build_lights(scene, tris, scene_radius_from_tris(tris), &self.mats, &self.env))
+    }
+}
+
+#[test]
+fn animated_emitter_refresh_matches_a_fresh_pose_including_zero_area() {
+    let mut scene = Scene::new();
+    scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+    scene.lights.push(neoblender_ir::Light {
+        id: "sun".into(),
+        energy: 1.,
+        color: [1.; 3],
+        kind: LightKind::Sun {
+            direction: [0., 0., -1.],
+            angle_deg: 0.,
+        },
+    });
+    let env = cached_env_map(&scene.environment);
+    let lamp = Material {
+        emission: [1.; 3],
+        emission_strength: 1.,
+        ..Default::default()
+    };
+    let mut textures = TextureLoader::default();
+    let mats = [
+        MatInfo::load(Material::default(), &mut textures),
+        MatInfo::load(lamp, &mut textures),
+    ];
+    assert!(AnimLightInputs::new(&mats[..1], &env, false).is_none());
+    assert!(AnimLightInputs::new(&mats, &env, true).is_none());
+    let inputs = AnimLightInputs::new(&mats, &env, false).unwrap();
+    let lamp = PackedTri {
+        mat_idx: 1,
+        e1: [1., 0., 0.],
+        e2: [0., 1., 0.],
+        ..Default::default()
+    };
+    let mut tris = [PackedTri::default(), lamp, lamp];
+    let dirty = [0..1, 2..3];
+    assert!(inputs.refresh(&scene, &tris, &[]).is_none());
+    assert!(inputs.refresh(&scene, &tris, std::slice::from_ref(&(0..1))).is_none());
+    let original = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert_eq!(original.mesh[1].pm, 0.5);
+    // Scale the second lamp 4x along both tangents and move it.
+    tris[2].v0 = [2., 0., 0.];
+    tris[2].e1[0] = 4.;
+    tris[2].e2[1] = 4.;
+    let scaled = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    let fresh = build_lights(&scene, &tris, scene_radius_from_tris(&tris), &mats, &env);
+    assert_eq!(scaled.sel_cdf, fresh.sel_cdf);
+    assert_eq!(scaled.sel_pdf, fresh.sel_pdf);
+    assert_eq!(scaled.tri_to_mesh, [u32::MAX, 0, 1]);
+    assert_eq!(scaled.mesh[1].area, 8.);
+    assert!((scaled.mesh[1].pm - 16. / 17.).abs() < 1e-6);
+    assert_eq!(scaled.mesh_alias[0].alias, 1);
+    assert!((scaled.mesh_alias[0].prob - 2. / 17.).abs() < 1e-6);
+    assert!((scaled.mesh_power / original.mesh_power - 8.5).abs() < 1e-5);
+    assert_eq!(scaled.mesh_center, [3., 2., 0.]);
+    assert!((scaled.mesh_radius - 13f32.sqrt()).abs() < 1e-6);
+    // Losing and regaining all mesh emitters changes the selection count.
+    tris[1].e1 = [0.; 3];
+    tris[2].e1 = [0.; 3];
+    let empty = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert!(empty.mesh_entry.is_none() && empty.mesh_alias.is_empty());
+    assert_eq!(empty.tri_to_mesh, [u32::MAX; 3]);
+    assert_eq!(empty.sel_pdf, [1.]);
+    tris[2] = lamp;
+    let restored = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert_eq!(restored.mesh_entry, Some(1));
+    assert_eq!(restored.tri_to_mesh, [u32::MAX, u32::MAX, 0]);
+    assert_eq!(restored.mesh[0].pm, 1.);
+}
+
 // For power selection only. Both MIS estimators use the actual texture at
 // the sampled barycentrics, and the same nonzero triangle probability.
 fn textured_power(map: &crate::textures::LoadedMap, tri: &PackedTri, le: [f32; 3], side: usize) -> f32 {
@@ -1843,6 +1975,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
 // Materials / Principled closure
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub(crate) struct MatInfo {
     pub(crate) m: Material,
     pub(crate) emission: [f32; 3],
@@ -9098,7 +9231,7 @@ impl AnimSequenceRenderer {
 
                         let tu = Instant::now();
                         let upd = inc.update_frame(scene, sf0);
-                        gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                        gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                         self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                         self.stats.total_moved_tris += upd.moved_tris;
 
@@ -9140,7 +9273,7 @@ impl AnimSequenceRenderer {
             } else {
                 let tu = Instant::now();
                 let upd = inc.update_frame(scene, frame);
-                if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
+                if let Err(e) = gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
                     // CPU transforms have already advanced. Never reuse a partially updated AS.
                     self.metal_failed = true;
                     if require_gpu {
