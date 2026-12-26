@@ -19,7 +19,7 @@ impl SceneSession {
         if let Some(bad) = names.into_iter().find(|k| !ARGS.contains(&k.as_str())) {
             return Err(format!("shot: {}", unknown_with_hint("argument", bad, ARGS)));
         }
-        let pname = a.str_or(0, "preset", "hero_dark")?;
+        let pname = a.str_or(0, "preset", "hero_light")?;
         let preset = shot::preset(&pname)
             .ok_or_else(|| format!("shot: {}", unknown_with_hint("preset", &pname, &shot::preset_names())))?;
         let as_name = |v: &Value| -> Result<String, String> {

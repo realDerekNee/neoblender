@@ -72,6 +72,9 @@ fn pale_sweep_is_conditional() {
         )
     };
     let (bg, power) = run("matte_white", "\"hero_light\"");
+    assert_eq!(run("matte_white", ""), (bg, power));
+    assert_eq!(run("matte_white", "subject=a"), (bg, power));
+    assert!(run("matte_white", "\"hero_dark\"").0[0] < 0.01);
     let (explicit, full) = run("matte_white", "\"hero_light\",color=#ffffff");
     assert_eq!(explicit, [1.0; 3]);
     assert_eq!(bg, [0.44, 0.47, 0.51]);
