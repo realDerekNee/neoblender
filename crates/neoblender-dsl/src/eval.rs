@@ -21,6 +21,7 @@ mod snapshot;
 mod tracks;
 mod transaction;
 use placement::Support;
+use tracks::Start;
 
 #[derive(Debug, Clone)]
 pub struct MeshPart {
@@ -311,8 +312,8 @@ pub struct SceneSession {
     /// are in `scene.lights` from the call on and get their pose and power at the end of every `eval_script`, from
     /// the finished scene (so later objects, cameras and auto-framing count, and later turns move them along).
     managed_lights: Vec<ManagedLight>,
-    /// restyle(id, ...) calls, applied after the shots (their copies exist only then): (id, material keywords).
-    restyles: Vec<(String, HashMap<String, Value>)>,
+    /// restyle(id, ...) calls, applied after the shots (their copies exist only then).
+    restyles: Vec<Restyle>,
     /// Line of the statement being evaluated, for errors raised when managed lights resolve after the script.
     line: usize,
     /// Sun lights placed by place and time (`light_sun(lat=, lon=, date=, time=)`), by id: their colour and energy
@@ -325,6 +326,13 @@ pub struct SceneSession {
     /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
     /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
     shot_capture: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Restyle {
+    id: String,
+    kw: HashMap<String, Value>,
+    previous: Option<String>,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -788,7 +796,21 @@ impl SceneSession {
     /// call); each is the last light with its id.
     /// Applies the script's restyle(id, ...) calls on the finished scene (after the shots made their copies).
     fn apply_restyles(&mut self) -> Result<(), String> {
-        for (id, kw) in self.restyles.clone() {
+        // The last applied layer identifies an uninterrupted binding.
+        // A newly assigned material starts a fresh chain even when it
+        // has the same parameters under a different user-supplied name.
+        let mut replay = HashMap::new();
+        for style in &self.restyles {
+            if let Some(prior) = &style.previous {
+                let active = self
+                    .scene
+                    .objects
+                    .get(&style.id)
+                    .is_some_and(|o| &o.material_id == prior);
+                replay.insert(style.id.clone(), active);
+            }
+        }
+        for (i, Restyle { id, kw, previous }) in self.restyles.clone().into_iter().enumerate() {
             let Some(mat) = self.scene.objects.get(&id).map(|o| o.material_id.clone()) else {
                 return Err(format!(
                     "restyle(\"{id}\"): no object with that id (a shot's copies are named part__shot1, part__shot2, ...)"
@@ -798,7 +820,9 @@ impl SceneSession {
                 pos: vec![Value::String(mat)],
                 kw,
             };
-            self.rebind_material(&id, &args)?;
+            let candidate = previous.as_deref().filter(|_| replay.get(&id) == Some(&true));
+            self.rebind_material(&id, &args, candidate)?;
+            self.restyles[i].previous = Some(self.scene.objects[&id].material_id.clone());
         }
         Ok(())
     }
@@ -2970,7 +2994,16 @@ impl SceneSession {
                     "y" => end[1] += deg,
                     _ => end[2] += deg,
                 }
-                self.push_track(&target_id, AnimChannel::RotationDeg, f0, base, f1, end, ease);
+                self.push_track(
+                    &target_id,
+                    AnimChannel::RotationDeg,
+                    f0,
+                    base,
+                    f1,
+                    end,
+                    ease,
+                    Start::Continue,
+                );
                 Ok(Value::Unit)
             }
             "orbit_cam" => {
@@ -3011,7 +3044,7 @@ impl SceneSession {
                         easing: Easing::Linear,
                     });
                 }
-                self.put_keys(&cam_id, AnimChannel::CameraPos, pos_kfs);
+                self.put_keys(&cam_id, AnimChannel::CameraPos, pos_kfs, a.track_start("start_angle"));
                 self.push_track(
                     &cam_id,
                     AnimChannel::CameraTarget,
@@ -3020,6 +3053,7 @@ impl SceneSession {
                     f1,
                     target,
                     Easing::Linear,
+                    a.track_start("target"),
                 );
                 Ok(Value::Unit)
             }
@@ -3041,7 +3075,7 @@ impl SceneSession {
                         .unwrap_or([0.0, 0.0, 0.5]);
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
                 self.extend_timeline(f1);
-                self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease);
+                self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease, Start::Explicit);
                 self.push_track(
                     &cam_id,
                     AnimChannel::CameraTarget,
@@ -3050,6 +3084,7 @@ impl SceneSession {
                     f1,
                     target,
                     Easing::Linear,
+                    a.track_start("target"),
                 );
                 Ok(Value::Unit)
             }
@@ -3079,7 +3114,7 @@ impl SceneSession {
                         easing: ease,
                     });
                 }
-                self.put_keys(&target_id, AnimChannel::Translation, kfs);
+                self.put_keys(&target_id, AnimChannel::Translation, kfs, Start::Explicit);
                 Ok(Value::Unit)
             }
             "oscillate" => {
@@ -3115,7 +3150,7 @@ impl SceneSession {
                         easing: Easing::Linear,
                     });
                 }
-                self.put_keys(&target_id, AnimChannel::Translation, kfs);
+                self.put_keys(&target_id, AnimChannel::Translation, kfs, Start::Continue);
                 Ok(Value::Unit)
             }
             "pose" => {
@@ -3138,7 +3173,16 @@ impl SceneSession {
                         .as_vec3("to")?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
                 self.extend_timeline(f1);
-                self.push_track(&rig_id, AnimChannel::BoneRotDeg { bone }, f0, from, f1, to, ease);
+                self.push_track(
+                    &rig_id,
+                    AnimChannel::BoneRotDeg { bone },
+                    f0,
+                    from,
+                    f1,
+                    to,
+                    ease,
+                    a.track_start("from"),
+                );
                 Ok(Value::Unit)
             }
             "ik" => {
@@ -3188,6 +3232,7 @@ impl SceneSession {
                     f1,
                     to,
                     ease,
+                    a.track_start("from"),
                 );
                 Ok(Value::Unit)
             }
@@ -3355,7 +3400,11 @@ impl SceneSession {
                         "restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"
                     ));
                 }
-                self.restyles.push((id, a.kw.clone()));
+                self.restyles.push(Restyle {
+                    id,
+                    kw: a.kw.clone(),
+                    previous: None,
+                });
                 Ok(Value::Unit)
             }
             "render_settings" => {
@@ -3620,7 +3669,7 @@ impl SceneSession {
                 }
             }
             "mat" | "material" => {
-                part.material_id = self.material_binding(&a, true)?;
+                part.material_id = self.material_binding(&a, true, None)?;
                 let has_uvs = part.mesh.uvs.len() == part.mesh.positions.len();
                 if let Some(projection) = images::projection(&self.scene.materials[&part.material_id], &a, has_uvs)? {
                     part.mesh.uvs = images::projected_uvs(&part.mesh, projection);

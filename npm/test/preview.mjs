@@ -16,6 +16,12 @@ if (!features().includes('pathtrace')) {
 const script = readFileSync(source, 'utf8') + '\nlook("cinema")';
 scene.eval(script);
 const size = { width: 43, height: 27, frame: 26.125 };
+// Keep multi-gigabyte test requests on the JS side, even on regression.
+const preflight = Object.create(scene);
+preflight._s = { createPreview() { throw new Error('unsafe allocation attempted'); } };
+for (const opts of [{ height: 8192, denoise: false }, { height: 5440, denoise: true }]) {
+  assert.throws(() => preflight.createPreview({ width: 8192, ...opts }), /WASM32/);
+}
 for (const bad of [{ width: 0 }, { height: -1 }, { frame: NaN }, { seed: 2 ** 32 },
   { width: 0xFFFFFFFF, height: 0xFFFFFFFF }, { maxBounces: 1.5 }, { denoise: 1 }]) {
   assert.throws(() => scene.createPreview({ ...size, ...bad }));

@@ -19,6 +19,60 @@ fn eval(src: &str) -> SceneSession {
 }
 
 #[test]
+fn missing_or_truncated_svg_images_fail_without_losing_the_previous_material() {
+    let dir = std::env::temp_dir().join(format!("nb-img-broken-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let label = dir.join("label.svg");
+    let tile = dir.join("side.png");
+    std::fs::write(&label, r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="50" height="1"><image xlink:href="side.png" width="50" height="1"/></svg>"#).unwrap();
+    let path = label.to_string_lossy().replace('\\', "/");
+    let edit = format!(r#"set_material(a,"paper",image="{path}")"#);
+    let mut s = eval("a=cube(1)");
+    let before = serde_json::to_value(&s.scene).unwrap();
+    for bytes in [None, Some(&b"\x89PNG\r\n\x1a\n"[..])] {
+        if let Some(bytes) = bytes {
+            std::fs::write(&tile, bytes).unwrap();
+        }
+        let err = s.eval_script(&edit, false).unwrap_err();
+        assert!(err.contains("label.svg") && err.contains("side.png"), "{err}");
+        assert_eq!(serde_json::to_value(&s.scene).unwrap(), before);
+    }
+    resvg::tiny_skia::Pixmap::new(1, 1).unwrap().save_png(&tile).unwrap();
+    s.eval_script(&edit, false).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn identical_svg_labels_follow_their_own_relative_images_and_replacements() {
+    let dir = std::env::temp_dir().join(format!("nb-img-linked-{}", std::process::id()));
+    let render = |folder: &str, red: u8| {
+        let root = dir.join(folder);
+        std::fs::create_dir_all(&root).unwrap();
+        let label = root.join("label.svg");
+        std::fs::write(&label, r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="50" height="1"><image xlink:href="side.png" width="50" height="1" preserveAspectRatio="none"/></svg>"#).unwrap();
+        let mut tile = resvg::tiny_skia::Pixmap::new(1, 1).unwrap();
+        tile.data_mut().copy_from_slice(&[red, 0, 0, 255]);
+        tile.save_png(root.join("side.png")).unwrap();
+        let name = label.to_string_lossy().replace('\\', "/");
+        let s = eval(&format!(r#"a=cube(1)|mat("paper",image="{name}")"#));
+        let maps = s.scene.materials[&s.scene.objects["a"].material_id]
+            .maps
+            .as_ref()
+            .unwrap();
+        let path = &maps.base_color.as_ref().unwrap().path;
+        let image = neoblender_image::load_image_file(path).unwrap();
+        let center = ((image.height / 2 * image.width + image.width / 2) * 4) as usize;
+        assert_eq!(&image.rgba[center..center + 4], &[red, 0, 0, 255]);
+        path.clone()
+    };
+    let first = render("a", 0);
+    assert_ne!(render("b", 255), first);
+    assert_ne!(render("a", 128), first);
+    assert_eq!(render("a", 0), first);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_screen_lights_up_and_a_label_is_printed() {
     let dir = std::env::temp_dir().join(format!("nb-img-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -280,6 +334,27 @@ fn map_factors_can_be_zero_and_appear_without_a_colour_image() {
     assert!(maps.transparent);
     assert_eq!(maps.normal_scale, [1., 1.]);
     std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn truncated_textures_with_valid_signatures_do_not_commit_an_edit() {
+    let path = map_png("truncated");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut session = eval("a=cube(1)");
+    let before = serde_json::to_value(&session.scene).unwrap();
+    let edit = format!(r#"set_material(a,"paper",base_color_map="{path}")"#);
+    for broken in [&bytes[..8], &bytes[..41], &[0xff, 0xd8, 0xff][..]] {
+        std::fs::write(&path, broken).unwrap();
+        let err = session.eval_script(&edit, false).unwrap_err();
+        assert!(
+            err.contains("base_color_map") && err.contains("decode") && err.contains(&path),
+            "{err}"
+        );
+        assert_eq!(serde_json::to_value(&session.scene).unwrap(), before);
+    }
+    std::fs::write(&path, bytes).unwrap();
+    session.eval_script(&edit, false).unwrap();
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

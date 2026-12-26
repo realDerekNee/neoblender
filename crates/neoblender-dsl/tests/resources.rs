@@ -91,6 +91,46 @@ fn custom_materials_compare_all_inputs_and_keep_numbered_references() {
 }
 
 #[test]
+fn unchanged_restyles_reuse_their_bindings_across_incremental_edits() {
+    let mut s = SceneSession::new();
+    s.scene.images.insert("ink", 1, 1, vec![255; 4]).unwrap();
+    s.eval_script(
+        r#"
+        a = cube(1)
+        restyle("a",base_color_map="ink")
+        b = cube(1)
+        restyle("b",roughness=0.2)
+        restyle("b",roughness=0.7)
+        "#,
+        true,
+    )
+    .unwrap();
+    let original = s.scene.materials.clone();
+    for _ in 0..12 {
+        let (_, diff) = s.eval_script("", false).unwrap();
+        assert!(diff.modified.is_empty());
+        assert_eq!(s.scene.materials, original);
+    }
+
+    // An in-place host edit must survive resolution of both layers.
+    let id = s.scene.objects["b"].material_id.clone();
+    s.scene.materials.get_mut(&id).unwrap().metallic = 0.8;
+    let (_, diff) = s.eval_script("", false).unwrap();
+    assert_eq!(diff.modified, ["b"]);
+    let actual = &s.scene.materials[&s.scene.objects["b"].material_id];
+    assert_eq!((actual.metallic, actual.roughness), (0.8, 0.7));
+
+    // Names with numeric suffixes belong to the host, too.
+    let mut named = s.scene.materials["studio_clay"].clone();
+    named.name = "ink_42".into();
+    s.scene.materials.insert(named.name.clone(), named);
+    s.eval_script(r#"set_material(a,"ink_42")"#, false).unwrap();
+    assert!(s.scene.objects["a"].material_id.starts_with("ink_42_"));
+    assert!(s.scene.materials["ink_42"].maps.is_none());
+    assert!(s.eval_script("", false).unwrap().1.modified.is_empty());
+}
+
+#[test]
 fn instance_edits_preserve_animation_visibility_and_are_atomic() {
     let mut s = SceneSession::new();
     s.eval_script(

@@ -374,6 +374,7 @@ name = "neoblender-dsl"
 version = "0.1.0"
 dependencies = [
  "neoblender-export",
+ "neoblender-image",
  "neoblender-ir",
  "neoblender-kernel",
  "resvg",
@@ -391,6 +392,7 @@ dependencies = [
  "itoa",
  "neoblender-image",
  "neoblender-ir",
+ "neoblender-kernel",
  "serde",
  "serde_json",
 ]

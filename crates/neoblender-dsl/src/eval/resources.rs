@@ -164,7 +164,7 @@ impl SceneSession {
         for (op, raw) in steps.iter().rev() {
             if matches!(*op, "mat" | "material") {
                 let a = self.eval_args(raw)?;
-                let id = self.material_binding(&a, true)?;
+                let id = self.material_binding(&a, true, None)?;
                 projection = images::projection(&self.scene.materials[&id], &a, true)?.or(projection);
                 material = Some(id);
             }
@@ -282,12 +282,12 @@ impl SceneSession {
             return Err("use set_material(object, \"preset\", ...)".into());
         }
         let id = args.pos.remove(0).as_str("set_material object")?;
-        self.rebind_material(&id, &args)?;
+        self.rebind_material(&id, &args, None)?;
         Ok(Value::Unit)
     }
 
-    pub(super) fn rebind_material(&mut self, id: &str, args: &EvalArgs) -> Result<(), String> {
-        let material = self.material_binding(args, false)?;
+    pub(super) fn rebind_material(&mut self, id: &str, args: &EvalArgs, previous: Option<&str>) -> Result<(), String> {
+        let material = self.material_binding(args, false, previous)?;
         let obj = self
             .scene
             .objects
@@ -322,7 +322,12 @@ impl SceneSession {
         Ok(())
     }
 
-    pub(super) fn material_binding(&mut self, a: &EvalArgs, keep_alias: bool) -> Result<String, String> {
+    pub(super) fn material_binding(
+        &mut self,
+        a: &EvalArgs,
+        keep_alias: bool,
+        previous: Option<&str>,
+    ) -> Result<String, String> {
         let preset_name = a.str_or(0, "name", "studio_clay")?;
         let source = self.resources.material(preset_name.clone());
         let mut mat = self
@@ -447,6 +452,19 @@ impl SceneSession {
                     ));
         }
         let final_name = if customized {
+            // A persistent restyle sees its own output on the next edit.
+            // Re-evaluate every parameter and image first, then reuse the
+            // current binding or this declaration's previous layer by value.
+            // In particular, never infer ownership from a numbered name.
+            if let Some(prior) = previous {
+                if self.scene.materials.get(&source) == Some(&mat) {
+                    return Ok(source);
+                }
+                mat.name = prior.to_owned();
+                if self.scene.materials.get(prior) == Some(&mat) {
+                    return Ok(prior.to_owned());
+                }
+            }
             self.intern_material(&preset_name, &mut mat, keep_alias)
         } else {
             source

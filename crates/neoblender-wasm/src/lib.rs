@@ -1,8 +1,8 @@
 //! WebAssembly bindings for NeoBlender: the `.nb` DSL (legacy `.hb` accepted), lint, `.glb` export, studio previews (quad /
 //! single views / 3x3 filmstrip), SVG blueprints and, with the `pathtrace` feature, the CPU path tracer.
 //!
-//! Everything here calls the same crate functions with the same arguments as `neoblender eval` (crates/neoblender-cli),
-//! so outputs are byte-identical to the native CLI. Not available on wasm: OIDN (dlopen), ffmpeg video
+//! The bindings share the native CLI's renderers. Math libraries, denoisers and display tables can
+//! affect pixel parity. Not available on wasm: OIDN (dlopen), ffmpeg video
 //! (subprocess), the Blender bridge (Unix socket + subprocess) and file import/export (no filesystem).
 //!
 //! The `core` module is plain Rust (`Result<_, String>`) so it can be tested natively; the
@@ -543,6 +543,26 @@ impl Session {
         self.render_pathtrace_glass(width, height, samples, frame, denoise, look, exposure, samples)
     }
 
+    /// The native CLI inherits each missing display option independently from shot(...).
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = displayLook)]
+    pub fn display_look(&self) -> String {
+        self.scene_view().name().into()
+    }
+
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = displayExposure)]
+    pub fn display_exposure(&self) -> f32 {
+        self.core
+            .session
+            .scene
+            .environment
+            .grade
+            .as_ref()
+            .and_then(|g| g.exposure)
+            .unwrap_or(0.)
+    }
+
     /// Trace with a second total sample count on directly visible glass.
     #[cfg(feature = "pathtrace")]
     #[wasm_bindgen(js_name = renderPathtraceGlass)]
@@ -729,6 +749,10 @@ impl Session {
         let glass_samples = glass_budget(samples, glass_samples).map_err(JsError::new)?;
         let aliases = serde_json::from_str(aliases_json)
             .map_err(|_| JsError::new("aliases must map light names to group names"))?;
+        let exposure = self.display_exposure();
+        if !exposure.is_finite() {
+            return Err(JsError::new("exposure must be finite in f32"));
+        }
         let ev = neoblender_kernel::evaluate_frame(scene, frame);
         let opts = PathTraceOptions {
             width,
@@ -739,6 +763,8 @@ impl Session {
             max_bounces,
             seed: u64::from(seed),
             device: RenderDevice::Cpu,
+            view: self.scene_view(),
+            exposure,
             ..Default::default()
         };
         let hdr = render_hdr_grouped(scene, &ev, &opts, &aliases).map_err(|e| JsError::new(&e))?;
@@ -793,6 +819,18 @@ impl Session {
 
 #[cfg(feature = "pathtrace")]
 impl Session {
+    fn scene_view(&self) -> neoblender_render::ViewTransform {
+        self.core
+            .session
+            .scene
+            .environment
+            .grade
+            .as_ref()
+            .and_then(|g| g.view.as_deref())
+            .and_then(neoblender_render::ViewTransform::from_str_loose)
+            .unwrap_or_default()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn trace_film(
         &self,

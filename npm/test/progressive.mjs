@@ -45,6 +45,10 @@ function checkResolve(sums) {
   assert.deepEqual(resolveSums(sums, size), image);
 }
 const rgb = new Float32Array([2, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 2, 0, 1, 1, 0, 0, 1]);
+// Reject impossible packed uploads before requesting a matching input.
+for (const opts of [{ height: 8192 }, { height: 7000, denoise: true }]) {
+  assert.throws(() => resolveSums(rgb, { width: 8192, samples: 1, ...opts }), /WASM32/);
+}
 assert.deepEqual([...resolveSums(rgb, { width: 2, height: 1, samples: 2, look: 'standard' })],
   [255, 0, 0, 255, 0, 188, 255, 255]);
 
@@ -117,6 +121,23 @@ try {
   assertTint(render(a), 0);
   const unchanged = render(b);
   assertTint(unchanged, 2);
+
+  // These values used to reach Rust as valid data after JS integer
+  // conversion. An invalid edit must not even invalidate the current view.
+  const wrap = 2 ** 32;
+  assert.throws(() => b.addImage(image, wrap + 1, 1, [0, 255, 0, 255]), /width/);
+  assert.throws(() => b.addImage(image, 1, 1, [256, 255, 0, 255]), /RGBA/);
+  assert.throws(() => b.addHdr(sky, 1, 1.5, [1, 0, 0]), /height/);
+  for (const index of [NaN, 0.5, wrap]) {
+    assert.throws(() => b.addMesh('floor', [0, 0, 0, 1, 0, 0, 0, 1, 0], [], [], [],
+      [index, 1, 2], material), /indices/);
+  }
+  assert.throws(() => b.prepare(1.5), /maxBounces/);
+  assert.throws(() => b.render(camera, 8, 6, 0, 6, 2, 42, wrap), /sampleBase/);
+  assert.throws(() => b.render(camera, 8, 6, 0, 6, 0.5, 42, 0), /spp/);
+  // Empty band keeps the regression cheap even if -1 wraps to 4294967295.
+  assert.throws(() => b.render(camera, 8, 6, 0, 0, -1, 42, 0), /spp/);
+  assert.deepEqual(render(b), unchanged);
 
   // Invalid writes must leave a previously prepared frame usable.
   assert.throws(() => b.addHdr(sky, 1, 1, [1, 1, 1, 2]), /RGB/);
