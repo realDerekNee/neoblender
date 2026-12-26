@@ -1,0 +1,54 @@
+name: Post-freeze compatibility
+on:
+  push:
+    branches: [bench/agent-final5]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, '[trial-mac]')
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c37b3588cfcc857e949fcb4aff4b4ba3f35882a9
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0925858712644c2fdd8ce5c87dfef60f71370eb9
+          fetch-depth: 10
+          path: retained
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Compare the updated main with the exact virtual merge tree
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          build_cli() {
+            cargo build --locked -j 2 --release -p neoblender-cli --bin neoblender
+            mkdir "$1"
+            cp target/release/neoblender "$1/"
+            echo "$2" > "$1/revision"
+            rustc -Vv > "$1/toolchain"
+            (cd "$1" && shasum -a 256 neoblender > SHA256SUMS)
+          }
+          build_cli upstream "$(git rev-parse HEAD)"
+          git -C retained diff --binary ad525418530346774a2df63695c902e3a15d5173 HEAD | git apply --index
+          test "$(git write-tree)" = "d1bb87a534409c10ae1db31a75abe6255db16596"
+          build_cli combined "$(git write-tree)"
+          ! cmp -s upstream/neoblender combined/neoblender
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-arm64
+          path: upstream
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: combined-arm64
+          path: combined
+          retention-days: 14
+          if-no-files-found: error
