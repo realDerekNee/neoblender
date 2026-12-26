@@ -227,16 +227,16 @@ fn image_file(path: &str) -> Result<String, String> {
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut h);
-    SVG_PIXELS.hash(&mut h);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    SVG_PIXELS.hash(&mut hasher);
     let dir = std::env::temp_dir().join("neoblender-svg");
     // The same SVG bytes may resolve a different image in another
     // directory or after an in-place edit. Keep the pre-parse fast path
     // for standalone shapes and text. Include actual raster pixels when
     // a reference is possible (also for gzip-compressed SVG data).
     let referenced = bytes.starts_with(&[0x1f, 0x8b]) || bytes.windows(4).any(|s| s == b"href");
-    let mut out: PathBuf = dir.join(format!("{:016x}.png", h.finish()));
+    let mut out: PathBuf = dir.join(format!("{:016x}.png", hasher.finish()));
     if !referenced && out.is_file() {
         return Ok(out.to_string_lossy().into_owned());
     }
@@ -266,8 +266,8 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
         &mut pixmap.as_mut(),
     );
     if referenced {
-        pixmap.data().hash(&mut h);
-        out = dir.join(format!("{:016x}.png", h.finish()));
+        pixmap.data().hash(&mut hasher);
+        out = dir.join(format!("{:016x}.png", hasher.finish()));
         if out.is_file() {
             return Ok(out.to_string_lossy().into_owned());
         }
