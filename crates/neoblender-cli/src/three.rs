@@ -5,7 +5,7 @@ use neoblender_ir::{
     AnimChannel, AnimTrack, Camera, Easing, Environment, Keyframe, Light, Material, Scene, SceneObject, Timeline,
     TriMesh,
 };
-use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
+use neoblender_render::{FilmBackground, PathTraceOptions, ViewTransform};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -388,6 +388,17 @@ impl Capture {
             .transpose()?;
         let glass_samples = super::requests::glass_budget(requested, samples, "--glass-samples", &mut device)?;
         super::requests::check_image(w, h)?;
+        let denoise = !args.iter().any(|x| x == "--no-denoise");
+        if device == neoblender_render::RenderDevice::Gpu {
+            // Dynamic captures use independent stills. Check the device before starting FFmpeg.
+            neoblender_render::video::VideoSampling::Full.validate_filter(
+                w,
+                h,
+                neoblender_render::VideoMode::PathTrace { samples, denoise },
+                neoblender_render::VideoOptions::default(),
+                device,
+            )?;
+        }
         let t = Instant::now();
         let frames = (first..=last).map(|i| {
             let f = &self.frames[i];
@@ -404,13 +415,13 @@ impl Capture {
                 exposure: opt(args, &["--exposure"])
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(f.render.exposure),
-                denoise: !args.iter().any(|x| x == "--no-denoise"),
+                denoise,
                 device,
                 seed,
                 glass_samples,
                 ..PathTraceOptions::default()
             };
-            let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
+            let (im, _) = FilmBackground::Scene.render(&scene, &ev, &opts)?;
             Ok(im)
         });
         neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
@@ -608,7 +619,7 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
                     movie_args.push(flag.into());
                 }
             }
-            super::cmd_eval_scene(&movie_args, Some(scene))?;
+            super::cmd_eval_scene(&movie_args, Some(scene), None)?;
         } else {
             b.movie(args, mp4, &span)?;
         }
@@ -660,7 +671,7 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         Some(r) => r,
         None => b.into_scene(i)?,
     };
-    super::cmd_eval_scene(&rest, Some(scene))
+    super::cmd_eval_scene(&rest, Some(scene), None)
 }
 fn strip_out(args: Vec<String>, p: &str) -> Vec<String> {
     strip_pair(strip_pair(args, "--out", p), "-o", p)

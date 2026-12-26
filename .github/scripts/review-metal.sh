@@ -52,10 +52,24 @@ assert src.count(match) == 1
 p.write_text(src.replace(match, match.replace("if attempt == 0", 'if attempt == 0 && std::env::var_os("NB_BENCH_STOP_ON_RESET").is_none()')))
 PYTHON
     git diff > "$out/no-retry.patch"
-    cargo build "${args[@]}"
+    messages="$RUNNER_TEMP/$side-cargo.jsonl"
+    cargo build "${args[@]}" --message-format=json-render-diagnostics > "$messages"
     dir=target/aarch64-apple-darwin/release
     cp "$dir/neoblender" "$dir/examples/"{instanced,production,gpu_bench} "$out/"
-    for file in "$dir"/build/neoblender-render-*/out/*.metallib; do
+    # Use Cargo's actual OUT_DIR, including on runners with a separate build directory.
+    shader_dir=$(python3 - "$messages" <<'PYTHON'
+from pathlib import Path
+import json, sys
+with open(sys.argv[1]) as f:
+    reports = [json.loads(row) for row in f]
+paths = {Path(r["out_dir"]) for r in reports if r["reason"] == "build-script-executed"}
+matches = [p for p in paths if (p / "metal_pt.metallib").is_file()]
+assert len(matches) == 1, f"Expected one Metal output, got {matches} from {paths}"
+print(matches[0])
+PYTHON
+)
+    echo "$side shaders: $shader_dir"
+    for file in "$shader_dir"/*.metallib; do
         test "$(head -c 4 "$file")" = MTLB
         cp "$file" "$out/shaders/"
     done

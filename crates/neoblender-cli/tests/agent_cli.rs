@@ -480,6 +480,7 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             "meshes":s.meshes,"materials":s.materials,"frames":[frame(0.),frame(exposure)]
         });
         std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+        assert_gpu_movie_rejected(&dir, &["render", "clip.json"], None, NO_VIDEO_GPU);
         for (budget, ok) in [("1", false), ("7", true)] {
             let path = dir.join("movie.mp4");
             std::fs::write(&path, b"keep").unwrap();
@@ -561,6 +562,96 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             }
         }
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+const NO_VIDEO_GPU: &str = "no GPU backend available for path-traced video";
+
+fn assert_gpu_movie_rejected(dir: &Path, args: &[&str], history: Option<(&str, &str)>, expected: &str) {
+    let glb = dir.join("kept.glb");
+    let movie = dir.join("x.mp4");
+    std::fs::write(&glb, b"keep mesh").unwrap();
+    std::fs::write(&movie, b"keep movie").unwrap();
+    let mut cli = Command::new(CLI);
+    cli.current_dir(dir)
+        .env("NEOBLENDER_DAEMON", "0")
+        .env("NB_DISABLE_METAL", "1")
+        .env("CUDA_VISIBLE_DEVICES", "-1")
+        .env("NB_CACHE_DIR", dir.join("cache"));
+    for key in [
+        "DEVICE",
+        "VIDEO_DENOISE",
+        "ANIM_TRANSPORT",
+        "ANIM_SHOT",
+        "ANIM_STABLE_SPP",
+        "MP4_FRAME_RANGE",
+    ] {
+        cli.env_remove(format!("NB_{key}")).env_remove(format!("HB_{key}"));
+    }
+    if let Some((key, value)) = history {
+        cli.env(key, value);
+    }
+    cli.args(args).args([
+        "--out",
+        "kept.glb",
+        "--mp4",
+        "x.mp4",
+        "--mp4-pathtrace",
+        "--device",
+        "gpu",
+        "-W",
+        "32",
+        "-H",
+        "24",
+    ]);
+    let result = run_cli(&mut cli, &["--json"], false);
+    assert_eq!(std::fs::read(glb).unwrap(), b"keep mesh", "{result}");
+    assert_eq!(std::fs::read(movie).unwrap(), b"keep movie", "{result}");
+    assert_eq!(result["artifacts"], serde_json::json!([]), "{result}");
+    assert!(
+        result["error"]["message"].as_str().unwrap().contains(expected),
+        "{result}"
+    );
+}
+
+#[test]
+fn gpu_movie_checks_the_selected_sampler_before_exporting() {
+    let dir = std::env::temp_dir().join(format!("nb-gpu-movie-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("scene.nb"), "timeline(fps=24,frames=2)\npart=cube(1)\n").unwrap();
+    let seeded = ["eval", "scene.nb", "-s", "2", "--seed", "3"];
+    for history in [
+        ("NB_VIDEO_DENOISE", "temporal"),
+        ("NB_ANIM_TRANSPORT", "1"),
+        ("NB_ANIM_SHOT", "1"),
+        ("NB_ANIM_STABLE_SPP", "1"),
+    ] {
+        // The incompatible seed must be reported even on machines without a GPU.
+        assert_gpu_movie_rejected(&dir, &seeded, Some(history), "--seed requires the native video sampler");
+    }
+    assert_gpu_movie_rejected(&dir, &seeded, None, NO_VIDEO_GPU);
+    assert_gpu_movie_rejected(&dir, &["eval", "scene.nb", "-s", "2"], None, NO_VIDEO_GPU);
+    assert_gpu_movie_rejected(&dir, &["eval", "scene.nb"], None, NO_VIDEO_GPU);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bpy_ir_waits_for_gpu_movie_preflight() {
+    let dir = std::env::temp_dir().join(format!("nb-bpy-gpu-movie-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/05_bpy_compat.py");
+    let args = ["bpy", src.to_str().unwrap(), "--native-only", "--ir", "scene.json"];
+    let ir = dir.join("scene.json");
+    std::fs::write(&ir, b"keep ir").unwrap();
+    assert_gpu_movie_rejected(&dir, &args, None, NO_VIDEO_GPU);
+    assert_eq!(std::fs::read(&ir).unwrap(), b"keep ir");
+
+    let mut cli = Command::new(CLI);
+    cli.current_dir(&dir).env("NEOBLENDER_DAEMON", "0").args(args);
+    let result = run_cli(&mut cli, &["--json"], true);
+    assert_eq!(result["artifacts"][0]["kind"], "ir", "{result}");
+    let scene: neoblender_ir::Scene = serde_json::from_slice(&std::fs::read(ir).unwrap()).unwrap();
+    assert_eq!(scene.objects.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
