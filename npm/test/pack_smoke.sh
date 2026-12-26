@@ -31,6 +31,17 @@ npx --offline neoblender skill | grep -q '^name: neoblender' && echo "skill: ok"
 if npx --offline neoblender eval scene.hb --blend x.blend 2>/dev/null; then echo "--blend should fail in wasm"; exit 1; fi
 echo "native-only flag rejected: ok"
 
+ln scene.hb linked.png
+ln -s . current
+if npx --offline neoblender eval scene.hb --out untouched.glb --render linked.png 2>issue; then exit 1; fi
+grep -q 'path conflict' issue
+cmp scene.hb "$root/examples/02_studio_product_turntable.nb"
+if npx --offline neoblender eval scene.hb --out untouched.glb --render current/new/a.png --filmstrip new/a.png 2>issue; then exit 1; fi
+grep -q 'path conflict' issue
+test ! -e untouched.glb
+test ! -e new
+echo "input and output aliases rejected: ok"
+
 printf '%s\n' 'part=cube(1)|mat("oak",tex="wood",scale=3)' > oak.nb
 npx --offline neoblender eval oak.nb --out compact.glb >/dev/null
 npx --offline neoblender eval oak.nb --out oak.glb --bake-materials 128 >/dev/null

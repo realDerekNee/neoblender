@@ -881,6 +881,172 @@ fn readback_and_device_budgets() {
 }
 
 #[test]
+fn output_conflicts_do_not_touch_sources_or_earlier_deliveries() {
+    use std::fs;
+    let d = std::env::temp_dir().join(format!("nb-output-paths-{}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    let src = "a=cube(1)\n";
+    fs::write(d.join("part.nb"), src).unwrap();
+    let scene = serde_json::to_vec(&neoblender_ir::Scene::new()).unwrap();
+    fs::write(d.join("scene.json"), &scene).unwrap();
+    fs::write(d.join("before.glb"), b"keep").unwrap();
+    let check = |args: &[&str], ok| {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&d)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_OIDN_DEVICE", "cpu");
+        let result = run_cli(&mut cli, args, ok);
+        if !ok {
+            assert_eq!(result["error"]["code"], "OUTPUT_CONFLICT");
+            assert!(
+                result["error"]["message"].as_str().unwrap().contains("path conflict"),
+                "{result}"
+            );
+            assert_eq!(fs::read_to_string(d.join("part.nb")).unwrap(), src);
+            assert_eq!(fs::read(d.join("scene.json")).unwrap(), scene);
+            assert_eq!(fs::read(d.join("before.glb")).unwrap(), b"keep");
+        }
+    };
+    check(
+        &[
+            "eval",
+            "part.nb",
+            "--out",
+            "before.glb",
+            "--render",
+            "./part.nb",
+            "--json",
+        ],
+        false,
+    );
+    check(&["eval", "part.nb", "--render", "new/../part.nb", "--json"], false);
+    check(&["render", "scene.json", "--draw", "scene.json", "--json"], false);
+    check(
+        &[
+            "eval",
+            "part.nb",
+            "-o",
+            "before.glb",
+            "--studio",
+            "new/preview.png",
+            "--pt",
+            "./new/./preview.png",
+            "--json",
+        ],
+        false,
+    );
+    assert!(!d.join("new").exists());
+    check(
+        &["eval", "part.nb", "-o", "part.obj", "--render", "part.mtl", "--json"],
+        false,
+    );
+    assert!(!d.join("part.obj").exists());
+    check(
+        &[
+            "eval",
+            "part.nb",
+            "--render",
+            "a.png.region-prev.png",
+            "--pt",
+            "a.png",
+            "--region",
+            "1,1,2,2",
+            "--json",
+        ],
+        false,
+    );
+    check(
+        &[
+            "eval",
+            "part.nb",
+            "--lightmix",
+            "test.exr",
+            "--pt",
+            "./test.exr",
+            "--json",
+        ],
+        false,
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        fs::hard_link(d.join("part.nb"), d.join("hard.png")).unwrap();
+        symlink("part.nb", d.join("soft.png")).unwrap();
+        symlink(".", d.join("link")).unwrap();
+        for file in ["hard.png", "soft.png"] {
+            check(
+                &["eval", "part.nb", "--out", "before.glb", "--render", file, "--json"],
+                false,
+            );
+        }
+        check(
+            &[
+                "eval",
+                "part.nb",
+                "--render",
+                "pair.png",
+                "--filmstrip",
+                "link/pair.png",
+                "--json",
+            ],
+            false,
+        );
+        check(
+            &[
+                "eval",
+                "part.nb",
+                "--device",
+                "cpu",
+                "--no-denoise",
+                "-W",
+                "32",
+                "-H",
+                "24",
+                "-s",
+                "1",
+                "--lightmix",
+                "shot.exr",
+                "--json",
+            ],
+            true,
+        );
+        let capture = fs::read(d.join("shot.exr")).unwrap();
+        fs::write(d.join("changes.jsonl"), "{}\n{}\n").unwrap();
+        symlink("shot.exr", d.join("edit_1.png")).unwrap();
+        check(&["relight", "shot.exr", "--out", "edit_1.png", "--json"], false);
+        check(
+            &[
+                "relight",
+                "shot.exr",
+                "--batch",
+                "changes.jsonl",
+                "--out",
+                ".",
+                "--json",
+            ],
+            false,
+        );
+        assert_eq!(fs::read(d.join("shot.exr")).unwrap(), capture);
+        assert!(!d.join("edit_0.png").exists());
+    }
+    // Single-value flags keep their last setting. Distinct files can
+    // replace a previous render intentionally.
+    fs::write(d.join("new.png"), b"old").unwrap();
+    check(
+        &[
+            "eval", "part.nb", "--render", "part.nb", "--studio", "new.png", "--draw", "new.svg", "-W", "64", "-H",
+            "48", "--json",
+        ],
+        true,
+    );
+    assert_eq!(fs::read_to_string(d.join("part.nb")).unwrap(), src);
+    assert!(fs::read(d.join("new.png")).unwrap().starts_with(b"\x89PNG"));
+    assert!(d.join("new.svg").is_file());
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn lightmix_capture_batch_and_reopen_without_the_scene() {
     let d = std::env::temp_dir().join(format!("nb-lightmix-cli-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

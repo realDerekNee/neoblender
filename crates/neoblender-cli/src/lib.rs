@@ -17,6 +17,7 @@ mod bpy;
 mod check;
 mod compare;
 mod daemon;
+mod destinations;
 mod device;
 pub mod fetch;
 mod http;
@@ -123,6 +124,11 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         (
             "EXPECT",
             "Declare expect(...) checks and fix failing measurements before exporting. No outputs were written.",
+        )
+    } else if e.starts_with("path conflict:") {
+        (
+            "OUTPUT_CONFLICT",
+            "Choose separate paths for the input and each output, including companion files and links.",
         )
     } else if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
@@ -271,6 +277,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 .ok_or("usage: neoblender render scene.json [eval options]")?;
             let value: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            destinations::scene(Some(path), &args[3..], None)?;
             if three::is_capture(&value) {
                 three::render_capture(value, &args[3..])
             } else {
@@ -846,7 +853,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         if region_arg.is_some() || revert {
             return Err("--lightmix requires a full frame without --region or --revert".into());
         }
-        if !file.to_ascii_lowercase().ends_with(".exr") || pathtrace_out.as_ref() == Some(file) {
+        if !file.to_ascii_lowercase().ends_with(".exr") {
             return Err("--lightmix needs a distinct .exr output path".into());
         }
     } else if light_groups.is_some() {
@@ -862,6 +869,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     if guard && revert {
         return Err("--require-expect requires a scene, incompatible with --revert".into());
+    }
+    // Render and bpy plan their additional files at the call site,
+    // before splitting a capture into multiple rendering commands.
+    if ir.is_none() {
+        destinations::scene(script_path.as_deref().filter(|p| *p != "-"), args, None)?;
     }
     if revert {
         // Put the pixels of the last region render back; the scene is not evaluated.

@@ -24,6 +24,13 @@ npx --offline neoblender skill        # DSL cheatsheet for agents
 Flags and printed lines match `neoblender eval` (`LINT:`, `EXPORT`, `STUDIO`, `SCENE:` ..., errors as
 `error: L3: ...` with exit code 1).
 
+Use a distinct file for the script, each GLB, each PNG and the SVG.
+The CLI checks for path conflicts before writing the first file, including
+existing hard links on Unix and parent directories reached via symlinks.
+With `--json`, conflicts set `error.code` to `"OUTPUT_CONFLICT"`.
+A later run can replace output from an earlier command. Use distinct names
+even when compared without regard to case on macOS and Windows.
+
 Use `eval --require-expect` to write outputs only if at least one `expect(...)` was
 declared and every check passed. Both `evaluate` and `Scene.eval` support
 `{ requireExpect: true }`. A rejected change leaves the session intact, even on reset.
