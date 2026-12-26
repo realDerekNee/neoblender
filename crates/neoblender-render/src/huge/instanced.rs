@@ -365,6 +365,10 @@ struct Emitters {
 }
 
 impl Emitters {
+    // to_unit() supplies 24 random bits. At most half the distribution
+    // belongs to mesh lights, even if all of them support direct draws.
+    const GRID: u32 = 1 << 24;
+
     fn disable(&mut self) {
         self.cdf = Vec::new();
         self.area = 0.;
@@ -384,10 +388,9 @@ impl Emitters {
             return;
         }
         let end = self.area + area;
-        // Never drop a triangle while discounting its reciprocal hit.
-        // Use the hit estimator for the whole table if precision runs out
-        // or expanding instances exceeds the scene corner budget.
-        if !(end as f32).is_finite() || end as f32 <= self.area as f32 || self.cdf.len() >= 60_000_000 / 3 {
+        // A rounded prefix may equal its predecessor. Reserve a distinct
+        // interval for it in append(), once the full density is known.
+        if !(end as f32).is_finite() || self.cdf.len() >= (Self::GRID / 2) as usize {
             self.disable();
             return;
         }
@@ -396,11 +399,35 @@ impl Emitters {
             .push([f32::from_bits(instance), f32::from_bits(triangle), end as f32]);
     }
 
-    fn append(self, tables: &mut Vec<f32>) -> f32 {
-        let offset = tables.len();
-        tables.extend([f32::from_bits(self.cdf.len() as u32), self.area as f32]);
-        tables.extend(self.cdf.into_iter().flatten());
-        f32::from_bits(offset as u32)
+    fn append(self, tables: &mut Vec<f32>, inv_area: f32) -> f32 {
+        let offset = f32::from_bits(tables.len() as u32);
+        // inv_area includes hit-only lights. Reserve the closest whole
+        // number of draws for this subset, then round its internal edges.
+        let scale = f64::from(inv_area) * f64::from(Self::GRID);
+        let slots = (self.area * scale).round() as u32;
+        let count = self.cdf.len() as u32;
+        if count == 0 || slots < count || slots > Self::GRID / 2 {
+            // mesh_hit can only identify support for the table as a whole.
+            // Keep every BSDF hit if even one triangle would be unreachable.
+            tables.extend([0., 0.]);
+            return offset;
+        }
+        let probability = |i: u32| i as f32 / Self::GRID as f32;
+        tables.reserve(2 + 3 * self.cdf.len());
+        tables.extend([f32::from_bits(count), probability(slots)]);
+        let mut previous = 0;
+        for (i, [instance, triangle, area]) in self.cdf.into_iter().enumerate() {
+            let remaining = count - i as u32 - 1;
+            let ideal = (f64::from(area) * scale).round() as u32;
+            let upper = if remaining == 0 {
+                slots
+            } else {
+                ideal.clamp(previous + 1, slots - remaining)
+            };
+            tables.extend([instance, triangle, probability(upper)]);
+            previous = upper;
+        }
+        offset
     }
 }
 
@@ -1063,9 +1090,8 @@ fn render_inner<'scope>(
     let mut arcs = stream("arcs.bin", c.points, 4)?;
     let mut channels = stream("channels.bin", c.extra, 16)?;
     let mut placements = stream("instances.bin", c.placements, 64)?;
-    let mut emitter_area = 0.;
-    let mut emitters = Emitters::default();
     let draw_mesh = non_tree_clamp && wave && !shadows.scattering && !optical_tree;
+    let mut area_lights = motion::AreaLights::new(draw_mesh, shading.len());
     let can_draw: Vec<_> = spec.materials.iter().map(|m| draw_mesh && emitter_program(m)).collect();
     let mut descriptors = Vec::new();
     let data = region(&mut placements, 0, c.placements, 64)?;
@@ -1075,21 +1101,6 @@ fn render_inner<'scope>(
             out.copy_from_slice(&value.to_le_bytes());
         }
     }
-    let mut add_emitter = |index: u32, asset: Shape, basis, mask| -> Result<()> {
-        let size = asset.count.checked_mul(3).ok_or("invalid emitter span")?;
-        let points = region(&mut corners, asset.base, size, 32)?;
-        let draw = emitters.accepts(mask) && can_draw[asset.mat];
-        let mut area = 0.;
-        for (tri, size) in triangle_light_areas(points, basis).enumerate() {
-            area += size;
-            if draw {
-                emitters.push(index, tri as u32, size);
-            }
-        }
-        emitter_area += area;
-        Ok(())
-    };
-    let mut transparent_emitters = Vec::new();
     for item in data.chunks_exact(64) {
         let f = |i: usize| f32::from_le_bytes(item[i * 4..i * 4 + 4].try_into().unwrap());
         let v = |i| [f(i), f(i + 1), f(i + 2)];
@@ -1100,23 +1111,23 @@ fn render_inner<'scope>(
         inst.mask = f(13) as u32;
         if non_tree_clamp && inst.mask & 46 != 0 {
             let asset = &spec.assets[f(12) as usize];
-            if asset.stride == 0 && mesh_emission(&spec.materials[asset.mat]) {
-                let index = descriptors.len() as u32;
-                let basis = [v(0), v(3), v(6)];
+            let material = spec.materials.get(asset.mat).ok_or("material index")?;
+            if asset.stride == 0 && mesh_emission(material) {
                 // Append large transparent emitters after the original table.
                 // Otherwise a large prefix can swallow small triangles in f32.
-                if can_draw[asset.mat] && spec.materials[asset.mat]["node_transparent"] == true {
-                    transparent_emitters.push((index, *asset, basis, inst.mask));
-                } else {
-                    add_emitter(index, *asset, basis, inst.mask)?;
-                }
+                let transparent = can_draw[asset.mat] && material["node_transparent"] == true;
+                area_lights.push(descriptors.len() as u32, transparent);
             }
         }
         descriptors.push(inst);
     }
-    for (index, asset, basis, mask) in transparent_emitters {
-        add_emitter(index, asset, basis, mask)?;
-    }
+    let [lamp_share, inv_area, mesh_table] = area_lights.rebuild(
+        &spec.assets,
+        &can_draw,
+        data,
+        region(&mut corners, 0, c.corners, 32)?,
+        &mut shading,
+    )?;
     if profile {
         let mut uses = vec![0; spec.assets.len()];
         for i in &descriptors {
@@ -1228,8 +1239,7 @@ fn render_inner<'scope>(
     let indices = buf_with(d, &index).ok_or("curve indices")?;
     drop(index);
     let meta_buffer = buf_with(d, &meta).ok_or("meta")?;
-    let mesh_table = if draw_mesh { emitters.append(&mut shading) } else { 0. };
-    let tables = buf_with(d, &shading).ok_or("BSDF tables")?;
+    let mut tables = buf_with(d, &shading).ok_or("BSDF tables")?;
     let net: Vec<u32> = crate::sampler::SOBOL_BYTES
         .iter()
         .flatten()
@@ -1270,12 +1280,7 @@ fn render_inner<'scope>(
     camera.push(world);
     camera.push(spec.camera_passes.unwrap_or_default());
     if depth_cutoff.is_some() || non_tree_clamp {
-        let (lamps, inv_area) = if emitter_area > 0. && emitter_area.is_finite() {
-            (0.5, (0.5 / emitter_area) as f32)
-        } else {
-            (1., 0.)
-        };
-        camera.push([depth_cutoff.unwrap_or_default(), lamps, inv_area, mesh_table]);
+        camera.push([depth_cutoff.unwrap_or_default(), lamp_share, inv_area, mesh_table]);
     }
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
     let output_size = (w * h) as usize * if extended_film { 64 } else { 48 };
@@ -1884,10 +1889,19 @@ fn render_inner<'scope>(
         // handoff. Only change shared storage inside this quiescent interval.
         if let Some(path) = updates.as_deref() {
             let frame = motion::Frame::load(path, i, &spec)?;
+            let changed = frame.changed_assets(&spec.assets)?;
+            if changed
+                .iter()
+                .any(|&id| !spec.materials[spec.assets[id].mat]["node_attr"].is_null())
+            {
+                return Err("frame mesh patch shares corners with an asset using auxiliary tangents".into());
+            }
             frame.pose(&spec, &mut cam, &mut placements, &mut instances, &copies)?;
             let mut build = Vec::new();
             for &source in &frame.meshes {
                 motion::patch(path, i, source, &spec, &mut corners, &mut channels)?;
+            }
+            for source in changed {
                 for id in meshes.builds(source) {
                     let (shape, bytes) = &geometry[id];
                     let work = d
@@ -1903,6 +1917,21 @@ fn render_inner<'scope>(
                     peak = peak.max(d.currentAllocatedSize());
                     build.push(complete(&cmd)?);
                 }
+            }
+            if area_lights.touched(&frame) {
+                let weights = area_lights.rebuild(
+                    &spec.assets,
+                    &can_draw,
+                    region(&mut placements, 0, c.placements, 64)?,
+                    region(&mut corners, 0, c.corners, 32)?,
+                    &mut shading,
+                )?;
+                if draw_mesh {
+                    // The number of nondegenerate triangles and the sampling
+                    // layout can change. Rebind the entire current table.
+                    tables = buf_with(d, &shading).ok_or("frame emitter tables")?;
+                }
+                motion::AreaLights::write_camera(&mut cam, weights)?;
             }
             if frame.moved() != 0 || !frame.meshes.is_empty() {
                 let cmd = queue.commandBuffer().ok_or("frame TLAS command")?;
@@ -2704,12 +2733,13 @@ mod tests {
         e.push(7, 2, 0.);
         e.push(11, 3, 0.5);
         let mut tables = vec![1.; 3];
-        let pos = e.append(&mut tables).to_bits() as usize;
+        // 1.5 area from a fourth, hit-only light participates in density.
+        let pos = e.append(&mut tables, 0.5 / 4.).to_bits() as usize;
         let t = &tables[pos..];
         assert_eq!(t[0].to_bits(), 2);
-        assert_eq!(t[1], 2.5);
-        assert_eq!((t[2].to_bits(), t[3].to_bits(), t[4]), (7, 1, 2.));
-        assert_eq!((t[5].to_bits(), t[6].to_bits(), t[7]), (11, 3, 2.5));
+        assert_eq!(t[1], 0.3125);
+        assert_eq!((t[2].to_bits(), t[3].to_bits(), t[4]), (7, 1, 0.25));
+        assert_eq!((t[5].to_bits(), t[6].to_bits(), t[7]), (11, 3, 0.3125));
         let mut e = Emitters::default();
         e.push(9, 1, 1.);
         assert!(e.accepts(47));
@@ -2717,11 +2747,57 @@ mod tests {
         assert!(!e.accepts(12));
         assert!(e.accepts(63));
         assert!(!e.disabled && e.cdf.len() == 1 && e.area == 1.);
+    }
+
+    #[test]
+    fn tiny_emitters_keep_distinct_draws_on_the_shader_grid() {
+        let grid = Emitters::GRID as f32;
+        for (areas, total, expected) in [
+            ([1., 1., 16_777_214.], 16_777_216., [1, 2, 8_388_608]),
+            ([1., 1., 8_388_606.], 8_388_608., [1, 2, 8_388_608]),
+            // Additional hit-only lights halve the direct draw budget.
+            ([1., 1., 16_777_214.], 33_554_432., [1, 2, 4_194_304]),
+            // A large prefix can swallow a tiny increment even in f64.
+            (
+                [16_777_216., 1e-12, 1e-12],
+                16_777_216.,
+                [8_388_606, 8_388_607, 8_388_608],
+            ),
+        ] {
+            let mut e = Emitters::default();
+            for (i, area) in areas.into_iter().enumerate() {
+                e.push(2, 65_535 + i as u32, area);
+            }
+            let mut t = Vec::new();
+            e.append(&mut t, 0.5 / total);
+            assert_eq!(t[0].to_bits(), 3);
+            assert_eq!(t[1], t[10]);
+            let mut start = 0;
+            for (i, end) in expected.into_iter().enumerate() {
+                assert_eq!(t[4 + 3 * i] * grid, end as f32);
+                // Both endpoints of each discrete half-open interval
+                // must resolve to this face, including one-draw intervals.
+                for slot in [start, end - 1] {
+                    let x = slot as f32 / grid;
+                    let picked = [t[4], t[7], t[10]].partition_point(|&upper| upper <= x);
+                    assert_eq!(t[3 + 3 * picked].to_bits(), 65_535 + i as u32);
+                }
+                start = end;
+            }
+        }
+    }
+
+    #[test]
+    fn direct_table_falls_back_as_a_whole_if_draws_run_out() {
+        // Two eligible faces but only one slot after including hit-only
+        // emitters. A nonzero header would discount both reciprocal hits.
         let mut e = Emitters::default();
         e.push(9, 1, 1.);
-        e.push(9, 2, 1e-12);
-        e.push(9, 3, 2.);
-        assert!(e.disabled && e.cdf.is_empty() && e.area == 0.);
+        e.push(9, 2, 1.);
+        let mut t = vec![42.];
+        let offset = e.append(&mut t, 0.5 / 16_777_216.).to_bits();
+        assert_eq!(offset, 1);
+        assert_eq!(t, [42., 0., 0.]);
     }
 
     #[test]

@@ -31,8 +31,12 @@ for marker, text in {
     "EMITTERS":between(inst,"#[derive(Default)]\nstruct Emitters","fn mesh_emission("),
     "BUDGET":source("huge/instanced/build_budget.rs"),
     "BOUNDARY":(here/"boundary.rs").read_text(),
-    "MOTION":between(motion,"#[derive(Deserialize)]","pub(super) fn patch("),
-    "DENSITY":between(inst,"let (lamps, inv_area) = if emitter_area","camera.push(")
+    "MOTION":motion[motion.index("#[derive(Deserialize)]"):],
+    "PROGRAM":between(inst,"fn emitter_program(","#[derive(Default)]"),
+    "ELIGIBLE":between(inst,"fn mesh_emission(","// A terminal ray"),
+    "STATIC":between(inst,"for item in data.chunks_exact(64) {","    if profile {"),
+    "POSE":between(inst,"let frame = motion::Frame::load(","            for source in changed {").replace("let mut build = Vec::new();",""),
+    "REFRESH":between(inst,"if area_lights.touched(","if frame.moved()"),
 }.items():
     assert host.count("//@"+marker)==1
     host=host.replace("//@"+marker,text)
@@ -44,7 +48,6 @@ assert "lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));" in metal
 head=between(metal,"    uint lo=0u,hi=as_type<uint>(cdf[0]);","    h.type=intersection_type::triangle;")
 ids=between(metal,"inline uint2 source_ids(","inline ProjectHit source_hit(").replace("thread const","const")
 cpp=(here/"draw.cpp").read_text().replace("//@UNIT",unit).replace("//@HEAD",head).replace("//@IDS",ids)
-(here/"probe.cpp").write_text(cpp)
 nn=source("metal_nn.rs")
 pt=source("metal_pt.rs")
 temporal=source("metal_temporal.rs")
@@ -69,3 +72,14 @@ assert "Some(review_large72::mock())" in between(prior,"fn spawn_gpu_build(","fn
 tests=(here/"oidn.rs").read_text().split("    #[test]\n    fn one_finite_highlight")[0]+"}\n"
 (root/"prior_oidn.rs").write_text(prior+"\n"+tests.replace('eprintln!("guide ','eprintln!("before guide ').replace('eprintln!("warm ','eprintln!("before warm '))
 append("lib.rs","#[cfg(test)] mod prior_oidn;")
+for marker,text in {
+    "WEIGHTS":between(metal,"inline float pair_balance(","// Zero signals a delta event."),
+    "LIMIT":between(metal,"inline float direct_limit(","\n}\n")+"\n}",
+    "ROTATE":between(metal,"uint offset=uint((float(sid)/float(batch.spp))","                }else"),
+    "MASS":between(metal,"float mass=cdf[4u+3u*lo]","    float ref=triangle_pdf("),
+    "MEASURE":between(metal,"if(mesh.flags&1u)v.mixedPdf=","    return true;"),
+    "HIT":between(metal,"float w=pair_balance(pdf,light);\n    float3 hit=", "\n}\n"),
+}.items():
+    cpp=cpp.replace("//@"+marker,text.replace("thread ","").replace("float3 hit=","float hit="))
+assert "float prob=cdf[1];" in metal and "emitter_cdf(b)[1]>0.f;" in metal
+(here/"probe.cpp").write_text(cpp)

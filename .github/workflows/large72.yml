@@ -31,16 +31,7 @@ jobs:
         run: python3 large72/attach.py
       - name: Check lighting, tile ownership, dispatch counts and warmup
         run: cargo test --locked -p neoblender-render --lib review_large72 -- --nocapture --test-threads=1
-      - name: Record the two separately tracked mesh-emitter defects
+      - name: Check all grid inputs, scalar shader PDF and reciprocal weighting
         run: |
-          cargo test --locked -p neoblender-render --lib frame_density_agrees_with_standalone_rebuild -- --nocapture --ignored --test-threads=1 > frame.log 2>&1 || {
-            cat frame.log
-            grep -F 'area=4 density from pose=0.5 fresh=0.125' frame.log
-            echo "::warning::Known frame-update PDF mismatch reproduced"
-          }
           c++ -std=c++20 -O2 large72/probe.cpp -o large72/probe
-          large72/probe > support.log || {
-            cat support.log
-            grep -F 'hits=1,0,8388607 lamps=8388608 recovered=2:8192' support.log
-            echo "::warning::Known static emitter support gap reproduced"
-          }
+          large72/probe
