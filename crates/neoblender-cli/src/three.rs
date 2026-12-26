@@ -16,6 +16,8 @@ use std::{
 
 #[derive(Deserialize)]
 struct Capture {
+    #[serde(default)]
+    format: String,
     fps: f64,
     width: u32,
     height: u32,
@@ -40,7 +42,7 @@ const FORMAT: &str = "neoblender-three-capture-v1";
 // Find the top-level discriminator even if the writer put it after
 // geometry. Serde skips unrecognised fields without allocating a tree
 // for every vertex, UV, material and frame.
-pub fn is_capture(input: &[u8]) -> Result<bool, String> {
+fn is_capture(input: &[u8]) -> Result<bool, String> {
     #[derive(Deserialize)]
     struct Header {
         #[serde(default)]
@@ -49,6 +51,50 @@ pub fn is_capture(input: &[u8]) -> Result<bool, String> {
     let header: Header = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     Ok(header.format.as_str() == Some(FORMAT))
 }
+
+/// Decode directly into the final type for the two common file layouts.
+/// Never use a byte match to *accept* a capture. A texture name or a
+/// nested extension can contain the same text. On ambiguity or error use
+/// the original header parser, including its duplicate-key diagnostics.
+enum Document {
+    Native(Box<Scene>),
+    Capture(Capture),
+}
+
+impl Document {
+    fn direct(input: &[u8]) -> Option<Self> {
+        if !input.trim_ascii_start().starts_with(b"{") {
+            return None;
+        }
+        if memchr::memmem::find(input, br#""format""#).is_some() {
+            let clip = serde_json::from_slice::<Capture>(input).ok()?;
+            return (clip.format == FORMAT).then_some(Self::Capture(clip));
+        }
+        // JSON also permits escaped letters in field names, e.g. for\u006dat.
+        if memchr::memmem::find(input, br"\u").is_some() {
+            return None;
+        }
+        serde_json::from_slice(input).ok().map(Self::Native)
+    }
+
+    fn read(input: &[u8], check: impl FnOnce(bool) -> Result<(), String>) -> Result<Self, String> {
+        let direct = Self::direct(input);
+        let captured = match &direct {
+            Some(doc) => matches!(doc, Self::Capture(_)),
+            None => is_capture(input)?,
+        };
+        check(captured)?;
+        match direct {
+            Some(Self::Capture(clip)) => clip.validate().map(Self::Capture),
+            Some(native) => Ok(native),
+            None if captured => Capture::decode(input).map(Self::Capture),
+            None => serde_json::from_slice(input)
+                .map(Self::Native)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
 fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("NEOBLENDER_THREE_HOME") {
         return PathBuf::from(dir);
@@ -195,11 +241,14 @@ struct RigidTimeline {
 
 impl Capture {
     fn decode(input: &[u8]) -> Result<Self, String> {
-        let mut b: Self = serde_json::from_slice(input).map_err(|e| format!("three capture IR: {e}"))?;
-        if b.frames.is_empty() || !b.fps.is_finite() || b.fps <= 0.0 || b.width == 0 || b.height == 0 {
+        let b: Self = serde_json::from_slice(input).map_err(|e| format!("three capture IR: {e}"))?;
+        b.validate()
+    }
+    fn validate(mut self) -> Result<Self, String> {
+        if self.frames.is_empty() || !self.fps.is_finite() || self.fps <= 0.0 || self.width == 0 || self.height == 0 {
             return Err("invalid capture duration or dimensions".into());
         }
-        for (id, m) in &mut b.meshes {
+        for (id, m) in &mut self.meshes {
             if m.positions.is_empty()
                 || m.indices.is_empty()
                 || m.indices.iter().flatten().any(|i| *i as usize >= m.positions.len())
@@ -213,7 +262,7 @@ impl Capture {
                 m.compute_box_uvs();
             }
         }
-        Ok(b)
+        Ok(self)
     }
     // The final snapshot consumes the capture, including all shared
     // meshes. Unreferenced assets are discarded with the capture.
@@ -494,14 +543,26 @@ impl Capture {
         snapshot.into_scene(selected, self.fps, &mut self.meshes, &mut self.materials)
     }
 }
-pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
-    if args.last().is_some_and(|s| s == "--seed") || args.iter().filter(|s| *s == "--seed").count() > 1 {
-        return Err("--seed expects one unsigned 32-bit number".into());
-    }
-    if args.last().is_some_and(|s| s == "--glass-samples") {
-        return Err("--glass-samples requires a value".into());
-    }
-    let b = Capture::decode(&input)?;
+pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), String> {
+    let doc = Document::read(&input, |capture| {
+        super::destinations::scene(Some(path), args, None)?;
+        if capture {
+            if args.last().is_some_and(|s| s == "--seed") || args.iter().filter(|s| *s == "--seed").count() > 1 {
+                return Err("--seed expects one unsigned 32-bit number".into());
+            }
+            if args.last().is_some_and(|s| s == "--glass-samples") {
+                return Err("--glass-samples requires a value".into());
+            }
+        }
+        Ok(())
+    })?;
+    let b = match doc {
+        Document::Native(scene) => {
+            drop(input);
+            return super::cmd_eval_scene(args, Some(*scene));
+        }
+        Document::Capture(b) => b,
+    };
     // Only baking a sampled Blender file needs the original capture.
     let blend = args.windows(2).any(|pair| match pair[0].as_str() {
         "--out" | "-o" => pair[1].ends_with(".blend"),
@@ -802,15 +863,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 b.exec_bpy(&format!("import bpy\nbpy.ops.wm.open_mainfile(filepath={src}, use_scripts=False)\nbpy.ops.export_scene.gltf(filepath={dst}, export_format='GLB', export_cameras=True, export_lights=True, export_animations=True, export_import_convert_lighting_mode='COMPAT')"), None)?;
             } else {
                 let input = std::fs::read(source).map_err(|e| e.to_string())?;
-                let scene = if is_capture(&input)? {
-                    let b = Capture::decode(&input)?;
-                    let i = frame_index(args, b.frames.len())?;
-                    match b.rigid() {
-                        Some(timeline) => b.into_timeline(timeline)?,
-                        None => b.into_scene(i)?,
+                let scene = match Document::read(&input, |_| Ok(()))? {
+                    Document::Native(scene) => *scene,
+                    Document::Capture(b) => {
+                        let i = frame_index(args, b.frames.len())?;
+                        match b.rigid() {
+                            Some(timeline) => b.into_timeline(timeline)?,
+                            None => b.into_scene(i)?,
+                        }
                     }
-                } else {
-                    serde_json::from_slice(&input).map_err(|e| e.to_string())?
                 };
                 drop(input);
                 neoblender_export::export_glb(&scene, &glb)?;
@@ -884,6 +945,7 @@ mod tests {
             })
             .collect();
         Capture {
+            format: FORMAT.into(),
             fps: 24.,
             width: 90,
             height: 60,
@@ -999,6 +1061,37 @@ mod tests {
         assert!(is_capture(br#"{"format":"a","format":"b"}"#).is_err());
         assert!(is_capture(br#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
         assert!(is_capture(br#"{} []"#).is_err());
+    }
+
+    #[test]
+    fn typed_decode_checks_the_discriminator_and_payload_regardless_of_field_order() {
+        let native = serde_json::to_string(&Scene::default()).unwrap();
+        assert!(matches!(Document::direct(native.as_bytes()), Some(Document::Native(_))));
+        let read = |s: &str| Document::read(s.as_bytes(), |_| Ok(()));
+        let head = r#"{"fps":24,"width":800,"height":600,"meshes":{},"materials":{},"frames":[]"#;
+        let tagged = format!(r#"{head},"format":"{FORMAT}"}}"#);
+        assert!(matches!(
+            Document::direct(tagged.as_bytes()),
+            Some(Document::Capture(_))
+        ));
+        for text in [tagged.clone(), tagged.replace("format", r"for\u006dat")] {
+            assert!(matches!(read(&text), Err(msg) if msg.contains("duration or dimensions")));
+            // Keep output preflight ahead of semantic validation.
+            assert!(matches!(
+                Document::read(text.as_bytes(), |capture| {
+                    assert!(capture);
+                    Err("destination conflict".into())
+                }),
+                Err(msg) if msg == "destination conflict"
+            ));
+        }
+        let prefix = &native[..native.len() - 1];
+        let extra = format!(r#"{prefix},"nested":{{"format":"{FORMAT}"}}}}"#);
+        assert!(matches!(read(&extra), Ok(Document::Native(_))));
+        let dup = format!(r#"{prefix},"format":null,"for\u006dat":"{FORMAT}"}}"#);
+        assert!(matches!(read(&dup), Err(msg) if msg.contains("duplicate field")));
+        assert!(read(&(tagged + "[]")).is_err());
+        assert!(read(r#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
     }
 
     #[test]
