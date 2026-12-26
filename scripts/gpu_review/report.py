@@ -6,6 +6,7 @@ import html
 import json
 import math
 import os
+import re
 import statistics
 from pathlib import Path
 
@@ -18,7 +19,8 @@ NAMES = {"spring": "Spring", "junk-shop": "Junk Shop", "classroom": "Classroom",
          "racing-car": "Racing car", "scanlands": "Scanlands", "speaker_light": "Speaker"}
 PRODUCT_CAPS = {"phone_dark": 256, "perfume_glass": 128, "speaker_light": 128}
 ROLES = ("cycles", "main", "candidate")
-STATES = {"stopped": "中止", "incomplete": "未完成", "diagnostic": "仅诊断", "blocked": "无法测量"}
+STATES = {"stopped": "未通过 · 已中止", "incomplete": "未完成", "diagnostic": "仅诊断", "blocked": "无法测量"}
+BLOCKED = "该接口不支持本次自适应与引导降噪组合"
 
 
 def load(path):
@@ -77,6 +79,89 @@ def check_registration(scene, target, doc, source):
                 raise ValueError(f"{scene}: mismatched worker in round {i}")
 
 
+def sha256(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def ticket_evidence(work, source, scene, role, arm, doc):
+    """Keep failed tickets out of scores even if a worker finished writing a PNG."""
+    ticket = arm.get("ticket")
+    record = {}
+    if role == "cycles" and arm.get("timing_valid") is False:
+        record["reason"] = ("外部 ffmpeg 干扰，计时无效" if arm.get("reason") == "ffmpeg contention"
+                            else "未通过计时检查")
+        if doc.get("visual_only"):
+            source = work / scene
+    if not ticket:
+        return record
+    path = source / "tickets" / ticket / "lease.json"
+    if not path.is_file():
+        return dict(record, reason="未找到运行票据")
+    if path.resolve() != path:
+        raise ValueError("unexpected lease link")
+    expected = doc.get("contested_sha256", {}).get(str(path.relative_to(source)))
+    if expected and sha256(path) != expected:
+        raise ValueError("changed original Cycles ticket")
+    lease = load(path)
+    if lease.get("ticket") != ticket:
+        raise ValueError("wrong lease identity")
+    record["receipt"] = "work/" + str(path.relative_to(work))
+    if lease.get("device") or lease.get("events"):
+        record["reason"] = "设备报错，已停止"
+    elif lease.get("competitors"):
+        kinds = {p for _, p in lease["competitors"]}
+        record["reason"] = "外部 ffmpeg 干扰，计时无效" if kinds == {"ffmpeg"} else "外部作业干扰，计时无效"
+    elif lease.get("valid") is not True:
+        record.setdefault("reason", "运行票据未通过检查")
+    # A worker can stop at the command limit before the OS reports a GPU event.
+    if lease.get("valid") is not True:
+        for name, expected in lease.get("files", {}).items():
+            if name not in ("post.log", "main.log", "candidate.log", "native.log"):
+                continue
+            log = path.parent / name
+            if not log.is_file() or log.is_symlink() or sha256(log) != expected:
+                continue
+            text = log.read_text(errors="replace")
+            record["log"] = "work/" + str(log.relative_to(work))
+            hit = re.search(r"^NB_REVIEW_LIMIT ms=(\d+(?:\.\d+)?)\b", text, re.M)
+            if hit and float(hit[1]) >= 100:
+                record["reason"] = f"单条 Metal 命令 {float(hit[1]):,.2f} ms，达到 100 ms 限值，已停止"
+                break
+            texture = re.search(r"texture command out of budget (\d+(?:\.\d+)?) ms", text)
+            if texture and float(texture[1]) > 12:
+                record["reason"] = f"纹理命令 {float(texture[1]):.2f} ms，超过 12 ms 限值，已停止"
+                break
+    return record
+
+
+def product_visual(work, source, scene, doc, row, role):
+    """Bind an untimed converted film to its original lease and seed."""
+    prior = role in doc["prior_roles"]
+    seed = row["seed"]
+    root = directory(work, scene, {"path": doc["original"]}) if prior else source
+    ticket = f"{scene}-000-{seed}" if prior else f"{scene}-000-visual-{seed}-{role}"
+    path = root / "tickets" / ticket
+    if row["tickets"].get(role) != str(path.relative_to(work)):
+        raise ValueError("mismatched visual ticket")
+    proof = ticket_evidence(work, root, scene, role, dict(ticket=ticket), doc)
+    if prior and role == "cycles":
+        proof.pop("log", None)  # A contested shared ticket can also contain main.log.
+    expected = (doc["original_sha256"]["leases"][str(seed)] if prior
+                else doc.get("leases", {}).get(ticket, {}).get("sha256"))
+    if not expected or not (path / "lease.json").is_file():
+        return proof, {}
+    if expected != sha256(path / "lease.json"):
+        raise ValueError("changed visual lease")
+    if role not in row["png_sha256"]:
+        return proof, {}
+    result = dict(linear=row["linear"].get(role), display_psnr_db=row["display_psnr_db"][role],
+                  controls=evidence(row["receipts"][role]), prior=prior)
+    if result["linear"] and not doc["reference"].get("linear_sha256"):
+        raise ValueError("visual metrics without a linear reference")
+    return proof, result
+
+
 def film(source, candidates, size):
     """Only use original PNGs from the selected round. A partial file is local to its arm."""
     result = {}
@@ -92,8 +177,7 @@ def film(source, candidates, size):
                 image.verify()
             with Image.open(path) as image:
                 image.load()
-            with path.open("rb") as handle:
-                sha = hashlib.file_digest(handle, "sha256").hexdigest()
+            sha = sha256(path)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             result = {"problem": "图像损坏或尺寸不符"}
             continue
@@ -102,7 +186,7 @@ def film(source, candidates, size):
             continue
         confirmed = verified and expected is not None
         result.update(source=str(path.relative_to(source)), sha256=sha, verified=confirmed,
-                      caption=caption if confirmed else "仅诊断，未核验对照 · " + caption)
+                      caption=caption if confirmed else "未通过对照检查，仅诊断 · " + caption)
         return result
     return result
 
@@ -121,6 +205,8 @@ def selected_films(source, scene, doc, target, notes, meta):
         if "round" in notes and seeds[index-1] != seed:
             raise ValueError(f"{scene}: conflicting round and seed")
         index = seeds.index(seed) + 1
+        if doc.get("visual_only") and index != 1:
+            raise ValueError(f"{scene}: visual pass only covers the first seed")
     row = samples[index-1] if index <= len(samples) else {}
     meta.update(shown=index if projects else seed, shown_round=index, shown_seed=row.get("seed", seed))
     if "scene" not in doc or "cap" not in doc:
@@ -154,7 +240,12 @@ def selected_films(source, scene, doc, target, notes, meta):
                 else:
                     options.append((dest / "first-AgX.png", None, False, "原生 AgX 首帧，视图未对齐"))
         else:
-            options = [(folder / (role+".png"), row.get("png_sha256", {}).get(role), valid, view + " · 末帧")]
+            if doc.get("visual_only") and row:
+                valid = bool(meta["rows"][index-1].get("visual", {}).get(role))
+                caption = " · 原票末帧" if role in doc["prior_roles"] else " · 补拍单帧"
+            else:
+                caption = " · 末帧"
+            options = [(folder / (role+".png"), row.get("png_sha256", {}).get(role), valid, view + caption)]
             if role != "cycles":
                 dest = folder / ("main" if role == "main" else f"embedded-{seed}")
                 options.append((dest / f"{scene}_{doc['cap']}spp.png", None, False, "原生 AgX 末帧，视图未对齐"))
@@ -164,18 +255,57 @@ def selected_films(source, scene, doc, target, notes, meta):
                                  status={role: "incomplete" for role in ROLES}))
 
 
+def annotate_images(work, scene, doc, notes, meta):
+    index = meta["shown_round"]
+    row = meta["rows"][index-1] if index <= len(meta["rows"]) else {}
+    meta["missing"] = {}
+    for role in ROLES:
+        image = meta["images"].get(role, {})
+        report = row.get("evidence", {}).get(role, {})
+        if "source" in image:
+            image["origin"] = f'{meta["directory"]}/{image["source"]}'
+            if role == "cycles" and doc.get("visual_only"):
+                # A candidate-only diagnostic copied the contested original.
+                # Only attribute the earlier file when the pinned digest agrees.
+                path = work / scene / image["source"]
+                expected = doc.get("contested_sha256", {}).get(image["source"])
+                if (path.is_file() and path.resolve() == path and expected == image["sha256"]
+                        and sha256(path) == expected):
+                    image["original"] = "work/" + str(path.relative_to(work))
+            if report.get("reason"):
+                image["caption"] += " · " + report["reason"]
+            elif image["verified"] and (doc.get("visual_only") or doc.get("status") in ("stopped", "incomplete")):
+                image["caption"] += " · 单项已完成，仅诊断"
+            continue
+        reason = image.get("problem") or report.get("reason") or notes.get("missing", {}).get(role)
+        if role == "main" and meta["blocked"]:
+            reason = BLOCKED
+        if not reason and doc.get("status") in ("incomplete", "stopped"):
+            if row.get("status", {}).get(role) == "unmeasured":
+                reason = "前序步骤中止，本轮未启动" if doc.get("error") else "本轮尚无执行记录"
+            elif "worker failed export.log" in doc.get("error", ""):
+                reason = "场景导出失败，未启动渲染"
+            elif "busy before first command" in doc.get("error", ""):
+                reason = "外部作业占用，未启动渲染"
+            else:
+                reason = "本轮未完成，未取得可用图像"
+        meta["missing"][role] = reason or "无本轮成片"
+
+
 def describe(folder, scene, title, target, notes):
+    folder = folder.resolve()
     source = directory(folder, scene, notes)
     if (source / "summary.json").is_symlink():
         raise ValueError(f"{scene}: unexpected summary link")
     doc = load(source / "summary.json")
     check_registration(scene, target, doc, source)
     state = STATES.get(doc.get("status"), "未测")
-    if notes.get("state") and notes["state"] != state:
+    if notes.get("state") and notes["state"] != state and not (doc and notes["state"] == "未测"):
         state = (state+" · " if doc.get("status") in STATES else "") + notes["state"]
     metadata = {"scene": scene, "name": title, "size": " × ".join(map(str, target["res"])),
                 "frame": target["frame"], "notes": notes.get("notes", ""),
                 "state": state, "status": doc.get("status"), "cap": doc.get("cap"), "images": {},
+                "directory": "work/" + str(source.relative_to(folder)), "visual_only": doc.get("visual_only", False),
                 "rows": [], "extra": notes.get("extra", ""), "focus": notes.get("focus", [.5, .5]),
                 "blocked": doc.get("main", {}).get("status") == "blocked",
                 "reference": evidence(doc.get("reference")), "target": target}
@@ -183,7 +313,7 @@ def describe(folder, scene, title, target, notes):
     samples = doc.get("rounds" if projects else "rows", [])
     for row in samples:
         entry = {"seed": row["seed"], "order": row["order"], "values": {},
-                 "status": {},
+                 "status": {}, "evidence": {},
                  "gates": evidence(row.get("gates")), "linear_pass": row.get("linear_pass"),
                  "quality": row.get("quality"), "display_ms": row.get("display_ms", row.get("process_ms", {}).get("display"))}
         for role in ROLES:
@@ -193,12 +323,25 @@ def describe(folder, scene, title, target, notes):
             if projects:
                 arm = row["arms"].get(role, {})
                 entry["status"][role] = arm.get("status", "unmeasured")
+                proof = entry["evidence"][role] = ticket_evidence(folder, source, scene, role, arm, doc)
+                if proof.get("reason") or arm.get("timing_valid") is False:
+                    entry["status"][role] = "incomplete"
+                    continue
                 if arm.get("status") != "measured":
                     continue
                 entry["values"][role] = dict(first=arm["first_ms"], warm=arm["warm_ms"],
                                              process=arm["process_ms"], linear=arm.get("linear"),
                                              spp=arm["controls"].get("actual_mean_spp"),
                                              frames_ms=arm["raw_ms"], controls=evidence(arm["controls"]))
+            elif doc.get("visual_only"):
+                entry["status"][role] = "unmeasured"
+                if role in row["order"]:
+                    proof, visual = product_visual(folder, source, scene, doc, row, role)
+                    entry["evidence"][role] = proof
+                    entry["status"][role] = "visual" if visual else "incomplete"
+                    if visual:
+                        entry.setdefault("visual", {})[role] = visual
+                continue
             else:
                 if role not in row["order"] or not all(role in row.get(k, {}) for k in
                         ("raw_ms", "warm_ms", "process_ms", "linear", "receipts")):
@@ -216,6 +359,7 @@ def describe(folder, scene, title, target, notes):
                 raise ValueError(f"{scene}: invalid {role} clocks")
         metadata["rows"].append(entry)
     selected_films(source, scene, doc, target, notes, metadata)
+    annotate_images(folder, scene, doc, notes, metadata)
     metadata["times"] = {role: median(r["values"][role]["warm"] for r in metadata["rows"]
                                        if role in r["values"]) for role in ROLES}
     return metadata
@@ -245,7 +389,8 @@ def make(root):
     labels = {"cycles": "Cycles 5.3", "main": "main", "candidate": "候选"}
     csvdata = [["场景", "分辨率", "帧", "轮次", "种子", "运行顺序", "引擎", "采样上限", "实际平均样本数",
                 "首帧 ms", "热帧中位 ms", "进程总耗时 ms", "残差噪声 %", "能量偏差 %", "最大通道偏差 %",
-                "状态", "说明", "本页图像"]]
+                "状态", "说明", "本页图像", "原图来源", "图像 SHA-256", "下载文件", "票据", "日志", "缺图或未通过原因",
+                "显示域 PSNR dB"]]
     for index, (name, title) in enumerate(NAMES.items()):
         target = targets[name]
         s = describe(work, name, title, target, notes.get(name, {}))
@@ -255,6 +400,7 @@ def make(root):
             selection = f'　·　第 {s["shown_round"]} 轮　种子 {s["shown_seed"]}'
         opening = f'<div class="title"><h2><span>{index+1:02}</span> {title}</h2><small>{s["size"]}　F{s["frame"]}{selection}　·　{esc(s["state"])}</small></div>'
         figures = []
+        shown = s["rows"][s["shown_round"]-1] if s["shown_round"] <= len(s["rows"]) else {}
         for role in ROLES:
             img = s["images"].get(role, {})
             caption = labels[role]
@@ -263,11 +409,15 @@ def make(root):
                 link_image(source / img["source"], out / filename)
                 img["file"] = filename
                 caption += " · " + esc(img["caption"])
+                origin = esc(img.get("original", img["origin"]))
+                caption += (f'<br><a href="{filename}" download>下载原图</a>　'
+                            f'<small style="overflow-wrap:anywhere">{origin}</small>')
                 body = f'<img decoding="async" loading="lazy" src="{filename}" alt="{title} {labels[role]}">'
             else:
-                msg = ("该接口不支持本次自适应与引导降噪组合" if role == "main" and s["blocked"]
-                       else img.get("problem", "无本轮成片"))
-                body = f'<div class="empty">{msg}</div>'
+                body = f'<div class="empty">{esc(s["missing"][role])}</div>'
+                proof = shown.get("evidence", {}).get(role, {})
+                if path := proof.get("log", proof.get("receipt")):
+                    caption += f'<br><small style="overflow-wrap:anywhere">{esc(path)}</small>'
             figures.append(f'<figure><div class="frame">{body}</div><figcaption>{caption}</figcaption></figure>')
         times = "".join('<td>'+number(s["times"][r],1000,3)+'</td>' for r in ROLES)
         scores.append(f'<tr><th><a href="#{name}">{title}</a></th>{times}<td>{esc(s["state"])}</td></tr>')
@@ -275,8 +425,11 @@ def make(root):
         for n, row in enumerate(s["rows"] or [dict(seed=None,order=[],values={})], 1):
             for role in ROLES:
                 v = row["values"].get(role, {})
-                linear = v.get("linear") or {}
+                visual = row.get("visual", {}).get(role, {})
+                linear = v.get("linear") or visual.get("linear") or {}
+                spp = v.get("spp", visual.get("controls", {}).get("actual_mean_spp"))
                 metrics = [v.get(k) for k in ("first","warm","process")] + [linear.get(k) for k in ("noise_pct","bias_pct","worst_pct")]
+                psnr = visual.get("display_psnr_db")
                 status = s["state"]
                 if role == "main" and s["blocked"]:
                     status = "该接口不支持"
@@ -284,23 +437,39 @@ def make(root):
                     status = "未完成，未计时"
                 elif row["seed"] is not None and not v:
                     status = "未测"
+                proof = row.get("evidence", {}).get(role, {})
                 img = s["images"].get(role, {}) if n == s["shown_round"] else {}
+                missing = s["missing"].get(role) if n == s["shown_round"] else None
+                if proof.get("reason"):
+                    status = "未通过，计时无效"
+                elif visual:
+                    status = "仅图像诊断，未计时"
+                elif v and (s["visual_only"] or s["status"] in ("stopped", "incomplete")):
+                    status = "单项已完成，仅诊断"
                 csvdata.append([title,s["size"],s["frame"],n if row["seed"] is not None else None,
                                 row["seed"]," / ".join(row["order"]),role,s["cap"],
-                                "未知" if v.get("spp") is None else json.dumps(v["spp"]),
-                                *metrics,status,s["notes"],img.get("caption", img.get("problem"))])
-                if v:
-                    measures.append(f'<tr><th>{n} · {row["seed"]} · {labels[role]}</th>'+''.join(f'<td>{number(x)}</td>' for x in metrics)+'</tr>')
+                                "未知" if spp is None else json.dumps(spp),
+                                *metrics,status,s["notes"],img.get("caption", img.get("problem")),
+                                img.get("original", img.get("origin")),img.get("sha256"),img.get("file"),
+                                proof.get("receipt"),proof.get("log"),proof.get("reason") or missing,psnr])
+                if v or visual:
+                    measures.append(f'<tr><th>{n} · {row["seed"]} · {labels[role]}</th>'+''.join(f'<td>{number(x)}</td>' for x in [*metrics, psnr])+'</tr>')
         data = ""
         if measures:
-            data = '<details><summary>逐轮数据</summary><div class="rail"><table><thead><tr><th>轮次 · 种子 · 版本</th><th>首帧 ms</th><th>热帧 ms</th><th>进程 ms</th><th>噪声 %</th><th>能量 %</th><th>通道最大 %</th></tr></thead><tbody>'+''.join(measures)+'</tbody></table></div></details>'
+            data = '<details><summary>逐轮数据</summary><div class="rail"><table><thead><tr><th>轮次 · 种子 · 版本</th><th>首帧 ms</th><th>热帧 ms</th><th>进程 ms</th><th>噪声 %</th><th>能量 %</th><th>通道最大 %</th><th>显示域 PSNR dB</th></tr></thead><tbody>'+''.join(measures)+'</tbody></table></div></details>'
         x, y = s["focus"]
         if not (0 <= x <= 1 and 0 <= y <= 1):
             raise ValueError("invalid zoom center")
         dims = f'--x:{x};--y:{y}'
-        if any(img.get("verified") is False for img in s["images"].values()):
-            opening += '<p>仅诊断的图像保留原始视图，不参与画质对照。计时只列通过运行检查的记录。</p>'
-        if s["rows"] and any(set(r["values"]) != set(r["order"]) for r in s["rows"]):
+        if (s["visual_only"] or s["status"] in ("stopped", "incomplete")
+                or any(img.get("verified") is False for img in s["images"].values())):
+            opening += '<p>本组未通过完整对照检查。保留原图供诊断，不计算加速比。</p>'
+        if s["visual_only"] and name in PRODUCT_CAPS:
+            full = (s.get("reference") or {}).get("psnr", {}).get("full", {})
+            if full.get("above_floor") is False:
+                opening += (f'<p>两张独立参考图的 PSNR 为 {number(full["db"])} dB，未过 40 dB。'
+                            '仅列显示域偏差，线性指标留空。请放大至 200% 检查细节。</p>')
+        if any(r["values"] for r in s["rows"]) and any(set(r["values"]) != set(r["order"]) for r in s["rows"]):
             opening += '<p>部分轮次缺少结果。各列中位数按各自完成的轮次计算，不能直接比较。</p>'
         html_fragments.append(f'<section id="{name}" style="{dims}">'+opening+'<div class="strip">'+''.join(figures)+'</div><div class="tools"><button>放大至 200%</button><span>移动指针，同步看细节</span></div><p>'+esc(s["notes"])+'</p>'+data+'</section>')
         details.append(s)

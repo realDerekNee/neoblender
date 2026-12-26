@@ -106,6 +106,51 @@ class ScoreRows(unittest.TestCase):
         self.assertIn("原生 AgX 末帧", row["本页图像"])
         self.assertFalse(row["热帧中位 ms"])
 
+    def test_visual_product_never_inherits_clocks(self):
+        scene = "phone_dark"
+        src = self.work / (scene + "-visual")
+        roles = ("cycles", "main", "candidate")
+        row = dict(seed=365, order=list(roles), tickets={}, linear={}, png_sha256={}, display_psnr_db={},
+                   receipts={}, raw_ms={}, warm_ms={}, process_ms={})
+        original, leases = {}, {}
+        for role in roles:
+            prior = role != "candidate"
+            folder = self.work / scene if prior else src
+            label = "phone_dark-000-365" if prior else "phone_dark-000-visual-365-candidate"
+            lease = folder / "tickets" / label / "lease.json"
+            lease.parent.mkdir(parents=True, exist_ok=True)
+            lease.write_text(json.dumps(dict(ticket=label, valid=not prior,
+                                             competitors=[[42, "ffmpeg"]] if prior else [])))
+            if prior:
+                original["365"] = report.sha256(lease)
+            else:
+                leases[label] = {"sha256": report.sha256(lease)}
+            row["tickets"][role] = str(lease.parent.relative_to(self.work))
+            row["png_sha256"][role] = self.png(src / "365" / (role + ".png"), (1280, 720))
+            row["display_psnr_db"][role] = 37.2
+            row["linear"][role] = {"noise_pct": 3.4}
+            row["receipts"][role] = {}
+            row["raw_ms"][role], row["warm_ms"][role], row["process_ms"][role] = [5, 2, 4], 3, 11
+        doc = dict(scene=scene, status="diagnostic", visual_only=True, cap=256, original=scene, rows=[row],
+                   prior_roles=list(roles[:2]), original_sha256={"leases": original}, leases=leases,
+                   reference={"linear_sha256": "available"})
+        (src / "summary.json").write_text(json.dumps(doc))
+        (self.root / "review.json").write_text(json.dumps({scene: {"path": src.name}}))
+        report_row = self.build(scene)
+        self.assertTrue(all(t is None for t in report_row["times"].values()))
+        self.assertTrue(all(img["verified"] for img in report_row["images"].values()))
+        self.assertIn("原票末帧", report_row["images"]["main"]["caption"])
+        self.assertIn("补拍单帧", report_row["images"]["candidate"]["caption"])
+        with (self.out / "scores.csv").open(encoding="utf-8-sig") as f:
+            rows = [r for r in csv.DictReader(f) if r["场景"] == "Phone"]
+        for r in rows:
+            self.assertFalse(r["首帧 ms"] or r["热帧中位 ms"] or r["进程总耗时 ms"])
+            self.assertEqual(r["显示域 PSNR dB"], "37.2")
+            self.assertEqual(r["残差噪声 %"], "3.4")
+        lease.write_text(lease.read_text() + " ")
+        with self.assertRaisesRegex(ValueError, "changed visual lease"):
+            self.build(scene)
+
     def test_bad_png_does_not_hide_a_verified_peer(self):
         key = "perfume_glass"
         row = dict(seed=365, order=list(report.ROLES), raw_ms={"cycles": [9, 4, 6]},
@@ -148,6 +193,9 @@ class ScoreRows(unittest.TestCase):
                    arms=dict(cycles=dict(status="incomplete"), candidate=arm))
         doc = dict(scene="spring", status="stopped", cap=96, rounds=[row], main=dict(status="blocked"))
         (path.parents[2] / "summary.json").write_text(json.dumps(doc))
+        receipt = path.parents[2] / "tickets" / arm["ticket"]
+        receipt.mkdir(parents=True)
+        (receipt / "lease.json").write_text(json.dumps(dict(ticket=arm["ticket"], valid=True)))
         (self.root / "review.json").write_text(json.dumps(dict(spring=dict(path="trial/spring"))))
         scene = self.build("spring")
         self.assertTrue(scene["images"]["candidate"]["verified"])
@@ -157,6 +205,79 @@ class ScoreRows(unittest.TestCase):
         (path.parents[2] / "summary.json").write_text(json.dumps(doc))
         with self.assertRaisesRegex(ValueError, "clocks"):
             report.make(self.root)
+
+    def test_visual_only_sources_and_failed_command_in_downloads(self):
+        original = self.work / "spring"
+        output = self.work / "spring-diagnostic"
+        rel = "round-1/cycles/frame.png"
+        sha = self.png(original / rel, (2164, 1080))
+        self.png(output / rel, (2164, 1080))
+        arms = {}
+        for role, root in (("cycles", original), ("candidate", output)):
+            ticket = f"spring-000-1-{role}"
+            folder = root / "tickets" / ticket
+            folder.mkdir(parents=True)
+            arm = arms[role] = dict(status="incomplete", ticket=ticket)
+            lease = dict(ticket=ticket, valid=False, device=False, events=[], files={})
+            if role == "cycles":
+                arm.update(timing_valid=False, reason="ffmpeg contention", png_sha256=sha)
+                lease.update(competitors=[[88, "ffmpeg"]])
+            else:
+                # A completed worker cannot make a failed lease count.
+                arm.update(status="measured", raw_ms=[8, 6, 4], first_ms=8, warm_ms=5, process_ms=20, controls={})
+                log = folder / "post.log"
+                log.write_text("NB_REVIEW_LIMIT ms=1508.440292 status=4\n")
+                lease["files"]["post.log"] = hashlib.sha256(log.read_bytes()).hexdigest()
+            (folder / "lease.json").write_text(json.dumps(lease))
+        row = dict(seed=17431, order=["cycles", "candidate"], arms=arms)
+        doc = dict(scene="spring", status="stopped", cap=96, rounds=[row], main=dict(status="blocked"),
+                   visual_only=True, contested_sha256={rel: sha})
+        (output / "summary.json").write_text(json.dumps(doc))
+        (self.root / "review.json").write_text(json.dumps(dict(spring=dict(path=output.name))))
+        scene = self.build("spring")
+        self.assertFalse(any(scene["times"].values()))
+        self.assertEqual(scene["images"]["cycles"]["origin"], "work/spring-diagnostic/" + rel)
+        self.assertEqual(scene["images"]["cycles"]["original"], "work/spring/" + rel)
+        page = (self.out / "index.html").read_text()
+        for text in ("未通过对照检查", "外部 ffmpeg 干扰", "1,508.44 ms", "work/spring/"+rel,
+                     'href="spring-cycles.png" download', 'href="scores.csv" download'):
+            self.assertIn(text, page)
+        with (self.out / "scores.csv").open(encoding="utf-8-sig") as f:
+            rows = {r["引擎"]: r for r in csv.DictReader(f) if r["场景"] == "Spring"}
+        self.assertEqual(rows["cycles"]["原图来源"], "work/spring/" + rel)
+        self.assertEqual(rows["cycles"]["图像 SHA-256"], sha)
+        self.assertIn("ffmpeg", rows["cycles"]["缺图或未通过原因"])
+        self.assertIn("100 ms", rows["candidate"]["缺图或未通过原因"])
+        self.assertTrue(rows["candidate"]["日志"].endswith("candidate/post.log"))
+        self.assertFalse(any(r["热帧中位 ms"] for r in rows.values()))
+
+    def test_missing_reason_is_local_to_one_panel_and_csv(self):
+        self.record("monster", dict(scene="monster", cap=96, status="stopped", rounds=[],
+                                    error="worker failed export.log"),
+                    missing={"main": "主线未排票 <检查>"})
+        scene = self.build("monster")
+        self.assertEqual(scene["missing"]["main"], "主线未排票 <检查>")
+        self.assertIn("场景导出失败", scene["missing"]["cycles"])
+        page = (self.out / "index.html").read_text()
+        self.assertEqual(page.count("主线未排票 &lt;检查&gt;"), 1)
+        with (self.out / "scores.csv").open(encoding="utf-8-sig") as f:
+            row, = (r for r in csv.DictReader(f) if r["场景"] == "Monster" and r["引擎"] == "main")
+        self.assertEqual(row["缺图或未通过原因"], "主线未排票 <检查>")
+
+    def test_texture_limit_requires_the_original_log(self):
+        name = "monster-000-1-main"
+        arm = dict(status="incomplete", ticket=name)
+        row = dict(seed=17431, order=list(report.ROLES), arms=dict(main=arm))
+        src = self.record("monster", dict(scene="monster", cap=96, status="stopped", rounds=[row]))
+        ticket = src / "tickets" / name
+        ticket.mkdir(parents=True)
+        log = ticket / "main.log"
+        log.write_text("texture command out of budget 12.6959 ms for 8640 paths")
+        lease = dict(ticket=name, valid=False, files={"main.log": hashlib.sha256(log.read_bytes()).hexdigest()})
+        (ticket / "lease.json").write_text(json.dumps(lease))
+        self.assertIn("纹理命令 12.70 ms", self.build("monster")["missing"]["main"])
+        log.write_text("NB_REVIEW_LIMIT ms=200 status=4")
+        self.assertEqual(self.build("monster")["missing"]["main"], "运行票据未通过检查")
 
 
 if __name__ == "__main__":

@@ -122,6 +122,26 @@ class Tests(unittest.TestCase):
         self.assertEqual(d["comparison"]["vs_hold"]["changed_pixels"], 0)
         self.assertEqual(d["rows"]["1-dump"]["details"]["single_frame_gpu_frames"], 1)
 
+    def test_cut_exposures_are_derived_from_the_registered_inputs(self):
+        (self.root / "step.nb").write_text("0..1")
+        (self.root / "follow-cut.nb").write_text("0..0.5")
+        self.simulate("lens")
+        mid = self.simulate("midcut")
+        self.assertEqual((self.root / "midcut/1-midcut/midcut.nb").read_text(), "0..0.5")
+        self.assertEqual(set(mid["comparison"]), {"one_zoom", "one_four", "four_zoom"})
+        follow = self.simulate("follow-cut")
+        self.assertEqual(set(follow["comparison"]), {"one_two", "one_four", "two_four"})
+
+    def test_mirror_success_flag_does_not_hide_warnings(self):
+        ok = DEVICE + 'RESULT {"archive":{"fallback":false}}\n' + COUNTS
+        lens.check_log(ok, False)
+        lens.verify_device(ok)
+        for log in (ok.replace("false", "true"), ok + "Metal fallback", ok + "NB_REVIEW_LIMIT"):
+            with self.assertRaises(ValueError):
+                lens.check_log(log, False)
+            with self.assertRaises(ValueError):
+                lens.verify_device(log)
+
     def test_dump_requires_matching_control(self):
         self.simulate("lens")
         (self.root / "lens/1-zoom/zoom.rgb").write_bytes(b"changed data")

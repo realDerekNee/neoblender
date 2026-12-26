@@ -288,6 +288,11 @@ def run(args, report):
         elif args.scene == "dump":
             frame = movie(args, report, ticket, "1-dump", "zoom", 1, 16)
             report["comparison"] = {f"vs_{key}": difference(frame, ref) for key, ref in control.items()}
+        elif args.scene == "follow-cut":
+            one, two, four = (movie(args, report, ticket, f"{s}-follow-cut", "follow-cut", s, 16)
+                              for s in (1, 2, 4))
+            report["comparison"] = dict(one_two=difference(one, two), one_four=difference(one, four),
+                                        two_four=difference(two, four))
         elif args.scene == "midcut":
             one, four = (movie(args, report, ticket, f"{s}-midcut", "midcut", s, 16) for s in (1, 4))
             report["comparison"] = dict(one_zoom=difference(one, control["zoom"]),
@@ -314,7 +319,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("artifacts", "inputs", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
-    parser.add_argument("--scene", choices=("lens", "dump", "midcut", "weight", "area", "instanced", "instanced-rest"), required=True)
+    parser.add_argument("--scene", choices=("lens", "dump", "midcut", "follow-cut", "weight", "area", "instanced", "instanced-rest"), required=True)
     args = parser.parse_args()
     check(all(p.is_absolute() for p in (args.artifacts, args.inputs, args.out)), "use absolute paths")
     check_space(args.out.parent)
